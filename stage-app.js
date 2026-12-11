@@ -136,6 +136,7 @@ function renderStage() {
     piece.append(image);
 
     if (canEdit) {
+      if (mine) {
       const deleteButton = document.createElement('button');
       deleteButton.type = 'button';
       deleteButton.className = 'piece-delete';
@@ -146,6 +147,8 @@ function renderStage() {
         event.stopPropagation();
         removeItem(item.id);
       });
+      piece.append(deleteButton);
+      }
 
       const resizeHandle = document.createElement('button');
       resizeHandle.type = 'button';
@@ -153,7 +156,7 @@ function renderStage() {
       resizeHandle.setAttribute('aria-label', `Resize ${item.name}`);
       resizeHandle.title = 'Drag to resize';
       resizeHandle.addEventListener('pointerdown', (event) => beginDrag(event, item, 'resize'));
-      piece.append(deleteButton, resizeHandle);
+      piece.append(resizeHandle);
       piece.addEventListener('pointerdown', (event) => {
         if (event.target === piece || event.target === image) beginDrag(event, item, 'move');
       });
