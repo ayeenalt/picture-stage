@@ -266,7 +266,7 @@ async function clearStage() {
     showToast('Set the teacher account email in firebase-config.js first.');
     return;
   }
-  const password = window.prompt('Enter the teacher account password to clear the stage.');
+  const password = await requestTeacherPassword();
   if (password === null) return;
   if (!password) {
     showToast('Enter the teacher password to continue.');
@@ -301,6 +301,39 @@ async function clearStage() {
       : `Could not clear stage: ${error.message}`);
     console.error('Could not clear shared stage.', error);
   }
+}
+
+function requestTeacherPassword() {
+  return new Promise((resolve) => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'password-dialog';
+    dialog.setAttribute('aria-labelledby', 'teacher-password-title');
+    dialog.innerHTML = `
+      <form class="password-dialog-form">
+        <h2 id="teacher-password-title">Clear the shared stage?</h2>
+        <label for="teacher-password-input">Teacher account password</label>
+        <input id="teacher-password-input" name="password" type="password" autocomplete="current-password" />
+        <div class="password-dialog-actions">
+          <button class="password-cancel" type="button">Cancel</button>
+          <button class="password-confirm" type="submit">Clear Stage</button>
+        </div>
+      </form>`;
+
+    const input = dialog.querySelector('input');
+    dialog.querySelector('.password-cancel').addEventListener('click', () => dialog.close('cancel'));
+    dialog.querySelector('form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      dialog.close('confirm');
+    });
+    dialog.addEventListener('close', () => {
+      resolve(dialog.returnValue === 'confirm' ? input.value : null);
+      dialog.remove();
+    }, { once: true });
+
+    document.body.append(dialog);
+    dialog.showModal();
+    input.focus();
+  });
 }
 
 function setStatus(message, state) {
@@ -409,4 +442,3 @@ renderCardTray();
 drawQrCode();
 teacherClearButton.addEventListener('click', clearStage);
 startFirebase();
-
