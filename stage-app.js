@@ -1,0 +1,412 @@
+const $ = (selector) => document.querySelector(selector);
+const stage = $('#stage');
+const cardTray = $('#card-tray');
+const tabBar = $('#category-tabs');
+const statusText = $('#connection-status');
+const toast = $('#toast');
+const teacherClearButton = $('#teacher-clear');
+
+const categories = [
+  { id: 'places', label: 'Places', icon: '🏫', color: '#3786e8' },
+  { id: 'family', label: 'Family', icon: '👨‍👩‍👧‍👦', color: '#f39a3c' },
+  { id: 'personality', label: 'Personality', icon: '😊', color: '#e9b72e' },
+  { id: 'food', label: 'Food, Drinks & Taste', icon: '🍓', color: '#e85d5d' },
+  { id: 'comments', label: 'Comments & Impression', icon: '💬', color: '#47a879' }
+];
+
+const tastes = new Set(['bitter', 'sweet', 'salty', 'sour', 'spicy', 'delicious', 'soft', 'hard', 'cold', 'hot']);
+const catalog = window.CARD_CATALOG || [];
+const stageItems = new Map();
+const firebaseConfig = window.FIREBASE_CONFIG || {};
+const firebaseConfigured = ['apiKey', 'authDomain', 'projectId', 'appId']
+  .every((key) => typeof firebaseConfig[key] === 'string' && firebaseConfig[key].trim());
+const previewAuthorId = getOrCreateLocalId();
+let activeCategory = categories[0].id;
+let authorId = previewAuthorId;
+let firestore;
+let stageCollection;
+let unsubscribeStage;
+let dragState = null;
+let toastTimeout;
+
+function getOrCreateLocalId() {
+  const key = 'picture-stage-author-id';
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = `preview-${createId()}`;
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
+function createId() {
+  if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+    return window.crypto.randomUUID();
+  }
+  const values = new Uint8Array(16);
+  window.crypto.getRandomValues(values);
+  return Array.from(values, (value) => value.toString(16).padStart(2, '0')).join('');
+}
+
+function cardsFor(categoryId) {
+  if (categoryId === 'places') return catalog.filter((card) => card.group === 'Places & Things');
+  if (categoryId === 'family') return catalog.filter((card) => card.group === 'People');
+  if (categoryId === 'personality') return catalog.filter((card) => card.group === 'Describing Words');
+  if (categoryId === 'food') {
+    const food = catalog.filter((card) => card.group === 'Food and Drinks').slice(0, 20);
+    const taste = catalog.filter((card) => card.group === 'Taste & Impressions' && tastes.has(card.name.toLowerCase())).slice(0, 5);
+    return food.concat(taste);
+  }
+  return catalog.filter((card) => card.group === 'Taste & Impressions' && !tastes.has(card.name.toLowerCase()));
+}
+
+function renderTabs() {
+  tabBar.replaceChildren();
+  categories.forEach((category) => {
+    const button = document.createElement('button');
+    button.className = 'category-tab';
+    button.type = 'button';
+    button.dataset.category = category.id;
+    button.style.setProperty('--tab-color', category.color);
+    button.setAttribute('aria-pressed', String(category.id === activeCategory));
+    button.innerHTML = `<span class="tab-icon" aria-hidden="true">${category.icon}</span><span>${category.label}</span>`;
+    button.addEventListener('click', () => {
+      activeCategory = category.id;
+      renderTabs();
+      renderCardTray();
+    });
+    tabBar.append(button);
+  });
+}
+
+function renderCardTray() {
+  cardTray.replaceChildren();
+  const cards = cardsFor(activeCategory);
+  if (!cards.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-tray';
+    empty.textContent = 'More picture cards can be added here.';
+    cardTray.append(empty);
+    return;
+  }
+  cards.forEach((card) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'picture-choice';
+    button.title = `Add ${card.name} to the stage`;
+    const image = document.createElement('img');
+    image.src = card.src;
+    image.alt = '';
+    image.draggable = false;
+    image.addEventListener('error', () => {
+      button.disabled = true;
+      button.title = `Could not load ${card.name}`;
+    });
+    const label = document.createElement('span');
+    label.textContent = card.name;
+    button.append(image, label);
+    button.addEventListener('click', () => addCard(card));
+    cardTray.append(button);
+  });
+}
+
+function renderStage() {
+  stage.querySelectorAll('.stage-piece').forEach((piece) => piece.remove());
+  const ordered = Array.from(stageItems.values()).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+  ordered.forEach((item) => {
+    const piece = document.createElement('div');
+    const mine = item.authorId === authorId;
+    piece.className = `stage-piece${mine ? ' is-mine' : ' is-locked'}`;
+    piece.dataset.id = item.id;
+    piece.style.left = `${item.x}%`;
+    piece.style.top = `${item.y}%`;
+    piece.style.width = `${item.width}%`;
+    piece.setAttribute('aria-label', `${item.name}${mine ? ', yours; movable' : ', view only'}`);
+
+    const image = document.createElement('img');
+    image.src = item.src;
+    image.alt = item.name;
+    image.draggable = false;
+    piece.append(image);
+
+    if (mine) {
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.className = 'piece-delete';
+      deleteButton.setAttribute('aria-label', `Remove ${item.name}`);
+      deleteButton.textContent = '×';
+      deleteButton.addEventListener('pointerdown', (event) => event.stopPropagation());
+      deleteButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        removeItem(item.id);
+      });
+
+      const resizeHandle = document.createElement('button');
+      resizeHandle.type = 'button';
+      resizeHandle.className = 'piece-resize';
+      resizeHandle.setAttribute('aria-label', `Resize ${item.name}`);
+      resizeHandle.title = 'Drag to resize';
+      resizeHandle.addEventListener('pointerdown', (event) => beginDrag(event, item, 'resize'));
+      piece.append(deleteButton, resizeHandle);
+      piece.addEventListener('pointerdown', (event) => {
+        if (event.target === piece || event.target === image) beginDrag(event, item, 'move');
+      });
+    }
+    stage.append(piece);
+  });
+  $('#stage-empty').hidden = stageItems.size > 0;
+}
+
+async function addCard(card) {
+  const offset = (stageItems.size % 7) * 2.2;
+  const item = {
+    name: card.name,
+    src: card.src,
+    x: Math.max(2, Math.min(78, 35 + offset)),
+    y: Math.max(3, Math.min(72, 31 + offset)),
+    width: 18,
+    authorId
+  };
+  try {
+    if (stageCollection) {
+      const reference = stageCollection.doc();
+      await reference.set({ ...item, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    } else {
+      item.id = `local-${createId()}`;
+      item.createdAtMs = Date.now();
+      stageItems.set(item.id, item);
+      renderStage();
+      setStatus('Preview only · Firebase setup needed', 'preview');
+    }
+  } catch (error) {
+    showToast(`Could not add picture: ${error.message}`);
+    console.error('Could not add picture to the stage.', error);
+  }
+}
+
+function beginDrag(event, item, mode) {
+  if (event.button !== undefined && event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const rect = stage.getBoundingClientRect();
+  dragState = {
+    id: item.id,
+    pointerId: event.pointerId,
+    mode,
+    startX: event.clientX,
+    startY: event.clientY,
+    startLeft: item.x,
+    startTop: item.y,
+    startWidth: item.width,
+    stageWidth: rect.width,
+    stageHeight: rect.height,
+    element: event.currentTarget.closest('.stage-piece')
+  };
+  event.currentTarget.setPointerCapture(event.pointerId);
+  event.currentTarget.addEventListener('pointermove', movePiece);
+  event.currentTarget.addEventListener('pointerup', endDrag, { once: true });
+  event.currentTarget.addEventListener('pointercancel', endDrag, { once: true });
+}
+
+function movePiece(event) {
+  if (!dragState || event.pointerId !== dragState.pointerId) return;
+  const item = stageItems.get(dragState.id);
+  if (!item) return;
+  const dx = (event.clientX - dragState.startX) / dragState.stageWidth * 100;
+  const dy = (event.clientY - dragState.startY) / dragState.stageHeight * 100;
+  if (dragState.mode === 'resize') {
+    item.width = Math.round(Math.max(8, Math.min(36, dragState.startWidth + dx)) * 10) / 10;
+  } else {
+    item.x = Math.round(Math.max(0, Math.min(100 - item.width, dragState.startLeft + dx)) * 10) / 10;
+    item.y = Math.round(Math.max(0, Math.min(88, dragState.startTop + dy)) * 10) / 10;
+  }
+  const element = dragState.element;
+  element.style.left = `${item.x}%`;
+  element.style.top = `${item.y}%`;
+  element.style.width = `${item.width}%`;
+}
+
+async function endDrag(event) {
+  if (!dragState || event.pointerId !== dragState.pointerId) return;
+  const { id, element } = dragState;
+  dragState = null;
+  element.removeEventListener('pointermove', movePiece);
+  const item = stageItems.get(id);
+  if (!item || !stageCollection) return;
+  try {
+    await stageCollection.doc(id).update({ x: item.x, y: item.y, width: item.width });
+  } catch (error) {
+    showToast(`Could not save picture position: ${error.message}`);
+    console.error('Could not save picture position.', error);
+  }
+}
+
+async function removeItem(id) {
+  const item = stageItems.get(id);
+  if (!item || item.authorId !== authorId) return;
+  try {
+    if (stageCollection) {
+      await stageCollection.doc(id).delete();
+    } else {
+      stageItems.delete(id);
+      renderStage();
+    }
+  } catch (error) {
+    showToast(`Could not remove picture: ${error.message}`);
+    console.error('Could not remove picture from the stage.', error);
+  }
+}
+
+async function clearStage() {
+  if (!firebaseConfigured || !firestore) {
+    showToast('Connect Firebase before clearing the shared stage.');
+    return;
+  }
+  if (!firebaseConfig.teacherEmail) {
+    showToast('Set the teacher account email in firebase-config.js first.');
+    return;
+  }
+  const password = window.prompt('Enter the teacher account password to clear the stage.');
+  if (password === null) return;
+  if (!password) {
+    showToast('Enter the teacher password to continue.');
+    return;
+  }
+
+  let teacherApp;
+  try {
+    teacherApp = firebase.initializeApp(firebaseConfig, 'teacher-clear');
+    const teacherAuth = teacherApp.auth();
+    await teacherAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
+    const teacherItems = teacherApp.firestore().collection('stages').doc('main').collection('items');
+    let remaining = await teacherItems.get();
+    while (!remaining.empty) {
+      const batch = teacherApp.firestore().batch();
+      remaining.docs.slice(0, 450).forEach((document) => batch.delete(document.ref));
+      await batch.commit();
+      remaining = await teacherItems.get();
+    }
+    await teacherAuth.signOut();
+    showToast('Stage cleared for everyone.');
+  } catch (error) {
+    if (teacherApp) {
+      try {
+        await teacherApp.auth().signOut();
+      } catch (signOutError) {
+        console.error('Could not sign out the teacher session.', signOutError);
+      }
+    }
+    showToast(error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential'
+      ? 'That teacher password did not work.'
+      : `Could not clear stage: ${error.message}`);
+    console.error('Could not clear shared stage.', error);
+  }
+}
+
+function setStatus(message, state) {
+  statusText.textContent = message;
+  statusText.dataset.state = state;
+}
+
+function showToast(message) {
+  toast.textContent = message;
+  toast.classList.add('visible');
+  window.clearTimeout(toastTimeout);
+  toastTimeout = window.setTimeout(() => toast.classList.remove('visible'), 3600);
+}
+
+function drawQrCode() {
+  const qrContainer = $('#qr-code');
+  if (!/^https?:$/.test(window.location.protocol)) {
+    qrContainer.textContent = 'Publish to GitHub Pages to make your QR code';
+    return;
+  }
+  if (typeof window.QRCode !== 'function') {
+    qrContainer.textContent = 'QR code library did not load';
+    return;
+  }
+  qrContainer.replaceChildren();
+  new window.QRCode(qrContainer, {
+    text: window.location.href.split('#')[0],
+    width: 104,
+    height: 104,
+    colorDark: '#21352c',
+    colorLight: '#ffffff',
+    correctLevel: window.QRCode.CorrectLevel.M
+  });
+}
+
+function startFirebase() {
+  if (!firebaseConfigured) {
+    setStatus('Preview only · Firebase setup needed', 'preview');
+    return;
+  }
+  if (!window.firebase || !firebase.apps || !window.FIREBASE_CONFIG) {
+    setStatus('Firebase SDK did not load', 'error');
+    showToast('Reload the page when you have an internet connection.');
+    return;
+  }
+  try {
+    const app = firebase.initializeApp(firebaseConfig);
+    const auth = app.auth();
+    firestore = app.firestore();
+    auth.onAuthStateChanged((user) => {
+      if (!user) {
+        auth.signInAnonymously().catch((error) => {
+          setStatus('Could not connect to Firebase', 'error');
+          showToast(`Firebase sign-in failed: ${error.message}`);
+          console.error('Anonymous Firebase sign-in failed.', error);
+        });
+        return;
+      }
+      authorId = user.uid;
+      try {
+        localStorage.setItem('picture-stage-author-id', authorId);
+      } catch (error) {
+        setStatus('Browser storage is unavailable', 'error');
+        showToast('Enable local storage so this device can manage its own pictures.');
+        console.error('Could not save the anonymous author ID.', error);
+        return;
+      }
+      stageCollection = firestore.collection('stages').doc('main').collection('items');
+      if (unsubscribeStage) unsubscribeStage();
+      unsubscribeStage = stageCollection.onSnapshot((snapshot) => {
+        stageItems.clear();
+        snapshot.forEach((document) => {
+          const data = document.data();
+          stageItems.set(document.id, {
+            id: document.id,
+            name: data.name,
+            src: data.src,
+            x: data.x,
+            y: data.y,
+            width: data.width,
+            authorId: data.authorId,
+            createdAtMs: data.createdAt && typeof data.createdAt.toMillis === 'function' ? data.createdAt.toMillis() : 0
+          });
+        });
+        renderStage();
+        setStatus('Live stage · everyone is connected', 'online');
+      }, (error) => {
+        setStatus('Could not read the shared stage', 'error');
+        showToast(`Firestore error: ${error.message}`);
+        console.error('Firestore stage subscription failed.', error);
+      });
+    }, (error) => {
+      setStatus('Could not connect to Firebase', 'error');
+      showToast(`Firebase authentication error: ${error.message}`);
+      console.error('Firebase authentication state failed.', error);
+    });
+  } catch (error) {
+    setStatus('Firebase setup is incomplete', 'error');
+    showToast(`Firebase setup error: ${error.message}`);
+    console.error('Firebase initialization failed.', error);
+  }
+}
+
+renderTabs();
+renderCardTray();
+drawQrCode();
+teacherClearButton.addEventListener('click', clearStage);
+startFirebase();
+
