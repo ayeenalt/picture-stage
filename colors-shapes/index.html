@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f3f8f2" />
+    <meta name="description" content="A shared classroom stage for exploring colors and shapes." />
+    <title>Colors &amp; Shapes Stage</title>
+    <link rel="stylesheet" href="../stage.css" />
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+    <script defer src="../firebase-config.js"></script>
+    <script defer src="catalog.js"></script>
+    <script defer src="../stage-app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">🎨</span>
+          <div>
+            <h1 class="brand-title">Colors &amp; Shapes Stage</h1>
+            <p class="brand-subtitle">Make a colorful picture together!</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span class="connection-status" id="connection-status" role="status" aria-live="polite">Starting…</span>
+          <div class="qr-panel">
+            <span>Scan to join</span>
+            <div id="qr-code" aria-label="QR code for this page"></div>
+          </div>
+          <button class="teacher-lock" id="teacher-lock" type="button" aria-pressed="false">Lock stage</button>
+          <button class="teacher-mode" id="teacher-mode" type="button" aria-pressed="false">Teacher mode</button>
+          <button class="teacher-clear" id="teacher-clear" type="button">🧹 Clear Stage</button>
+        </div>
+      </header>
+      <main class="stage-area">
+        <section class="stage-frame" id="stage" aria-label="Shared colors and shapes stage">
+          <div class="stage-heading">OUR COLORS &amp; SHAPES STORY</div>
+          <div class="stage-empty" id="stage-empty">
+            <span class="stage-empty-icon" aria-hidden="true">🔶</span>
+            <strong>Ready to create!</strong>
+            <span>Choose a color or shape below to add it to the shared stage.</span>
+          </div>
+        </section>
+      </main>
+      <section class="picture-panel" aria-label="Color and shape cards">
+        <div class="tray-heading">
+          <span>Pick a color or shape</span>
+          <span class="tray-hint">Tap a card to add it · Drag your own pictures on the stage</span>
+        </div>
+        <div class="card-tray" id="card-tray" aria-label="Cards in the selected category"></div>
+        <nav class="category-tabs" id="category-tabs" aria-label="Card categories"></nav>
+      </section>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
