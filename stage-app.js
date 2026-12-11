@@ -8,16 +8,19 @@ const teacherLockButton = $('#teacher-lock');
 const teacherClearButton = $('#teacher-clear');
 const teacherModeButton = $('#teacher-mode');
 
-const categories = [
+const defaultCategories = [
   { id: 'places', label: 'Places', icon: '🏫', color: '#3786e8' },
   { id: 'family', label: 'Family', icon: '👨‍👩‍👧‍👦', color: '#f39a3c' },
   { id: 'personality', label: 'Personality', icon: '😊', color: '#e9b72e' },
   { id: 'food', label: 'Food, Drinks & Taste', icon: '🍓', color: '#e85d5d' },
   { id: 'comments', label: 'Comments & Impression', icon: '💬', color: '#47a879' }
 ];
+const categories = window.STAGE_CATEGORIES || defaultCategories;
 
 const tastes = new Set(['bitter', 'sweet', 'salty', 'sour', 'spicy', 'delicious', 'soft', 'hard', 'cold', 'hot']);
 const catalog = window.CARD_CATALOG || [];
+const stageId = window.STAGE_ID || 'main';
+const stageLockId = stageId === 'main' ? 'stage' : stageId;
 const stageItems = new Map();
 const firebaseConfig = window.FIREBASE_CONFIG || {};
 const firebaseConfigured = ['apiKey', 'authDomain', 'projectId', 'appId']
@@ -57,6 +60,7 @@ function createId() {
 }
 
 function cardsFor(categoryId) {
+  if (window.STAGE_CATEGORIES) return catalog.filter((card) => card.category === categoryId);
   if (categoryId === 'places') return catalog.filter((card) => card.group === 'Places & Things');
   if (categoryId === 'family') return catalog.filter((card) => card.group === 'People');
   if (categoryId === 'personality') return catalog.filter((card) => card.group === 'Describing Words');
@@ -296,7 +300,7 @@ async function clearStage() {
       || firebase.initializeApp(firebaseConfig, 'teacher-clear');
     const teacherAuth = teacherApp.auth();
     await teacherAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
-    const teacherItems = teacherApp.firestore().collection('stages').doc('main').collection('items');
+    const teacherItems = teacherApp.firestore().collection('stages').doc(stageId).collection('items');
     let remaining = await teacherItems.get();
     while (!remaining.empty) {
       const batch = teacherApp.firestore().batch();
@@ -356,7 +360,7 @@ async function toggleTeacherMode() {
     teacherEditAuth = teacherEditApp.auth();
     await teacherEditAuth.setPersistence(firebase.auth.Auth.Persistence.NONE);
     await teacherEditAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
-    teacherEditCollection = teacherEditApp.firestore().collection('stages').doc('main').collection('items');
+    teacherEditCollection = teacherEditApp.firestore().collection('stages').doc(stageId).collection('items');
     teacherMode = true;
     teacherModeButton.textContent = 'Exit teacher mode';
     teacherModeButton.setAttribute('aria-pressed', 'true');
@@ -421,7 +425,7 @@ async function toggleStageLock() {
   }
 
   try {
-    await actionApp.firestore().collection('settings').doc('stage').set({
+    await actionApp.firestore().collection('settings').doc(stageLockId).set({
       locked: nextLocked,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
@@ -543,9 +547,9 @@ function startFirebase() {
         console.error('Could not save the anonymous author ID.', error);
         return;
       }
-      stageCollection = firestore.collection('stages').doc('main').collection('items');
+      stageCollection = firestore.collection('stages').doc(stageId).collection('items');
       if (unsubscribeLock) unsubscribeLock();
-      unsubscribeLock = firestore.collection('settings').doc('stage').onSnapshot((document) => {
+      unsubscribeLock = firestore.collection('settings').doc(stageLockId).onSnapshot((document) => {
         stageLocked = document.exists && document.data().locked === true;
         updateLiveStageStatus();
         renderStage();
@@ -592,6 +596,10 @@ function startFirebase() {
 renderTabs();
 renderCardTray();
 drawQrCode();
+if (window.STAGE_TITLE) {
+  document.title = window.STAGE_TITLE;
+  $('.brand-title').textContent = window.STAGE_TITLE;
+}
 teacherModeButton.addEventListener('click', toggleTeacherMode);
 teacherLockButton.addEventListener('click', toggleStageLock);
 teacherClearButton.addEventListener('click', clearStage);
