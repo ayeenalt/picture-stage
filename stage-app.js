@@ -1,12 +1,13 @@
 const $ = (selector) => document.querySelector(selector);
 const stage = $('#stage');
-const cardTray = $('#card-tray');
+const cardTray = $('#shape-tray') || $('#card-tray');
 const tabBar = $('#category-tabs');
 const statusText = $('#connection-status');
 const toast = $('#toast');
 const teacherLockButton = $('#teacher-lock');
 const teacherClearButton = $('#teacher-clear');
 const teacherModeButton = $('#teacher-mode');
+const shapeStudio = Boolean(window.SHAPE_STUDIO);
 
 const defaultCategories = [
   { id: 'places', label: 'Places', icon: '🏫', color: '#3786e8' },
@@ -39,6 +40,8 @@ let stageLocked = false;
 let teacherEditApp;
 let teacherEditAuth;
 let teacherEditCollection;
+let selectedShapeId = null;
+let selectedFill = (window.SHAPE_COLORS && window.SHAPE_COLORS[0].value) || '#3786e8';
 
 function getOrCreateLocalId() {
   const key = 'picture-stage-author-id';
@@ -73,6 +76,7 @@ function cardsFor(categoryId) {
 }
 
 function renderTabs() {
+  if (shapeStudio && tabBar) { tabBar.hidden = true; return; }
   tabBar.replaceChildren();
   categories.forEach((category) => {
     const button = document.createElement('button');
@@ -104,11 +108,11 @@ function renderCardTray() {
   cards.forEach((card) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'picture-choice';
+    button.className = `picture-choice${shapeStudio ? ' shape-choice' : ''}`;
     button.disabled = stageLocked && !teacherMode;
     button.title = button.disabled ? 'The teacher has locked the stage' : `Add ${card.name} to the stage`;
     const image = document.createElement('img');
-    image.src = card.src;
+    image.src = shapeStudio ? window.shapeSvg(card.shape, selectedFill) : card.src;
     image.alt = '';
     image.draggable = false;
     image.addEventListener('error', () => {
@@ -130,7 +134,7 @@ function renderStage() {
     const piece = document.createElement('div');
     const mine = item.authorId === authorId;
     const canEdit = teacherMode || (mine && !stageLocked);
-    piece.className = `stage-piece${canEdit ? ' is-mine' : ' is-locked'}`;
+    piece.className = `stage-piece${canEdit ? ' is-mine' : ' is-locked'}${shapeStudio && selectedShapeId === item.id ? ' is-selected' : ''}`;
     piece.dataset.id = item.id;
     piece.style.left = `${item.x}%`;
     piece.style.top = `${item.y}%`;
@@ -141,9 +145,17 @@ function renderStage() {
     image.src = item.src;
     image.alt = item.name;
     image.draggable = false;
+    if (shapeStudio) image.style.transform = `rotate(${item.rotation || 0}deg)`;
     piece.append(image);
 
-    if (canEdit) {
+    if (shapeStudio) {
+      piece.addEventListener('pointerdown', (event) => {
+        selectedShapeId = item.id;
+        updateShapeToolState();
+        if (canEdit && (event.target === piece || event.target === image)) beginDrag(event, item, 'move');
+        else renderStage();
+      });
+    } else if (canEdit) {
       if (mine) {
       const deleteButton = document.createElement('button');
       deleteButton.type = 'button';
@@ -172,6 +184,7 @@ function renderStage() {
     stage.append(piece);
   });
   $('#stage-empty').hidden = stageItems.size > 0;
+  if (shapeStudio) updateShapeToolState();
 }
 
 async function addCard(card) {
@@ -179,7 +192,8 @@ async function addCard(card) {
   const teacherUser = teacherMode && teacherEditAuth ? teacherEditAuth.currentUser : null;
   const item = {
     name: card.name,
-    src: card.src,
+    src: shapeStudio ? window.shapeSvg(card.shape, selectedFill) : card.src,
+    ...(shapeStudio ? { shape: card.shape, fill: selectedFill, rotation: 0 } : {}),
     x: Math.max(2, Math.min(78, 35 + offset)),
     y: Math.max(3, Math.min(72, 31 + offset)),
     width: 18,
@@ -190,10 +204,12 @@ async function addCard(card) {
     if (collection) {
       const reference = collection.doc();
       await reference.set({ ...item, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+      if (shapeStudio) selectedShapeId = reference.id;
     } else {
       item.id = `local-${createId()}`;
       item.createdAtMs = Date.now();
       stageItems.set(item.id, item);
+      if (shapeStudio) selectedShapeId = item.id;
       renderStage();
       setStatus('Preview only · Firebase setup needed', 'preview');
     }
@@ -272,10 +288,78 @@ async function removeItem(id) {
       stageItems.delete(id);
       renderStage();
     }
+    if (selectedShapeId === id) selectedShapeId = null;
   } catch (error) {
     showToast(`Could not remove picture: ${error.message}`);
     console.error('Could not remove picture from the stage.', error);
   }
+}
+
+function selectedShape() {
+  const item = selectedShapeId ? stageItems.get(selectedShapeId) : null;
+  if (!item) return null;
+  return teacherMode || (item.authorId === authorId && !stageLocked) ? item : null;
+}
+
+function updateShapeToolState() {
+  if (!shapeStudio) return;
+  const enabled = Boolean(selectedShape());
+  ['shape-smaller', 'shape-bigger', 'shape-left', 'shape-right', 'shape-duplicate', 'shape-delete']
+    .forEach((id) => { const button = $(`#${id}`); if (button) button.disabled = !enabled; });
+  document.querySelectorAll('.color-choice').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.dataset.color === selectedFill));
+  });
+}
+
+async function saveShapeChanges(item, changes) {
+  const collection = teacherMode && teacherEditCollection ? teacherEditCollection : stageCollection;
+  if (!item || !collection) return;
+  Object.assign(item, changes);
+  renderStage();
+  try {
+    await collection.doc(item.id).update(changes);
+  } catch (error) {
+    showToast(`Could not save shape change: ${error.message}`);
+    console.error('Could not save shape changes.', error);
+  }
+}
+
+function renderShapePalette() {
+  const palette = $('#color-palette');
+  if (!shapeStudio || !palette) return;
+  palette.replaceChildren();
+  (window.SHAPE_COLORS || []).forEach((color) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'color-choice'; button.dataset.color = color.value;
+    button.style.backgroundColor = color.value; button.title = color.name; button.setAttribute('aria-label', color.name);
+    button.addEventListener('click', () => {
+      selectedFill = color.value;
+      const item = selectedShape();
+      updateShapeToolState();
+      if (item) saveShapeChanges(item, { fill: color.value, src: window.shapeSvg(item.shape, color.value) });
+      else renderCardTray();
+    });
+    palette.append(button);
+  });
+  const getSelected = selectedShape;
+  $('#shape-smaller').addEventListener('click', () => { const item = getSelected(); if (item) saveShapeChanges(item, { width: Math.max(8, Math.round((item.width - 2) * 10) / 10) }); });
+  $('#shape-bigger').addEventListener('click', () => { const item = getSelected(); if (item) saveShapeChanges(item, { width: Math.min(36, Math.round((item.width + 2) * 10) / 10) }); });
+  $('#shape-left').addEventListener('click', () => { const item = getSelected(); if (item) saveShapeChanges(item, { rotation: ((item.rotation || 0) - 15 + 360) % 360 }); });
+  $('#shape-right').addEventListener('click', () => { const item = getSelected(); if (item) saveShapeChanges(item, { rotation: ((item.rotation || 0) + 15) % 360 }); });
+  $('#shape-delete').addEventListener('click', () => { if (selectedShape()) removeItem(selectedShapeId); });
+  $('#shape-duplicate').addEventListener('click', async () => {
+    const item = getSelected();
+    if (!item) return;
+    const teacherUser = teacherMode && teacherEditAuth ? teacherEditAuth.currentUser : null;
+    const collection = teacherUser && teacherEditCollection ? teacherEditCollection : stageCollection;
+    if (!collection) return;
+    const copy = { name: item.name, shape: item.shape, fill: item.fill || selectedFill, src: item.src,
+      x: Math.min(90, item.x + 4), y: Math.min(85, item.y + 4), width: item.width,
+      rotation: item.rotation || 0, authorId: teacherUser ? teacherUser.uid : authorId,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp() };
+    try { const reference = collection.doc(); await reference.set(copy); selectedShapeId = reference.id; }
+    catch (error) { showToast(`Could not duplicate shape: ${error.message}`); }
+  });
 }
 
 async function clearStage() {
@@ -570,6 +654,9 @@ function startFirebase() {
             x: data.x,
             y: data.y,
             width: data.width,
+            shape: data.shape || null,
+            fill: data.fill || null,
+            rotation: data.rotation || 0,
             authorId: data.authorId,
             createdAtMs: data.createdAt && typeof data.createdAt.toMillis === 'function' ? data.createdAt.toMillis() : 0
           });
@@ -595,6 +682,7 @@ function startFirebase() {
 
 renderTabs();
 renderCardTray();
+renderShapePalette();
 drawQrCode();
 if (window.STAGE_TITLE) {
   document.title = window.STAGE_TITLE;
