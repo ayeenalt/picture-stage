@@ -17,7 +17,7 @@ service cloud.firestore {
 
     function validShapeFields() {
       return (!request.resource.data.keys().hasAny(['shape'])
-          || request.resource.data.shape in ['circle', 'triangle', 'square', 'rectangle', 'diamond', 'oval', 'pentagon', 'hexagon', 'star', 'heart', 'trapezoid', 'parallelogram'])
+          || request.resource.data.shape in ['circle', 'triangle', 'square', 'rectangle', 'diamond', 'oval', 'star', 'heart'])
         && (!request.resource.data.keys().hasAny(['fill'])
           || (request.resource.data.fill is string && request.resource.data.fill.matches('#[0-9A-Fa-f]{6}')))
         && (!request.resource.data.keys().hasAny(['rotation'])
