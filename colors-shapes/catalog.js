@@ -16,12 +16,8 @@ const shapePaths = {
   rectangle: '<rect x="4" y="23" width="92" height="54"/>',
   diamond: '<polygon points="50,3 97,50 50,97 3,50"/>',
   oval: '<ellipse cx="50" cy="50" rx="47" ry="31"/>',
-  pentagon: '<polygon points="50,3 97,38 79,94 21,94 3,38"/>',
-  hexagon: '<polygon points="25,4 75,4 98,50 75,96 25,96 2,50"/>',
   star: '<polygon points="50,2 61,36 97,36 68,57 79,93 50,71 21,93 32,57 3,36 39,36"/>',
   heart: '<path d="M50 90 12 53C-7 32 8 5 30 8c10 1 17 8 20 17 5-10 13-17 24-17 22 0 34 27 15 46Z"/>',
-  trapezoid: '<polygon points="25,12 75,12 98,88 2,88"/>',
-  parallelogram: '<polygon points="28,8 98,8 72,92 2,92"/>'
 };
 
 window.shapeSvg = function shapeSvg(shape, color) {
