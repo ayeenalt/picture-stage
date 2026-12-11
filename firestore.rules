@@ -3,8 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function isTeacher() {
       return request.auth != null
-        && request.auth.token.get('email', '') == 'teacher@example.com'
-        && request.auth.token.get('email_verified', false) == true;
+        && request.auth.uid == 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2';
     }
 
     match /stages/{stageId}/items/{itemId} {
