@@ -23,7 +23,7 @@ service cloud.firestore {
         && request.resource.data.width is number
         && request.resource.data.width >= 8 && request.resource.data.width <= 36;
       allow update: if request.auth != null
-        && request.auth.uid == resource.data.authorId
+        && (request.auth.uid == resource.data.authorId || isTeacher())
         && request.resource.data.authorId == resource.data.authorId
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['x', 'y', 'width'])
