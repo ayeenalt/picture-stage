@@ -5,6 +5,7 @@ const tabBar = $('#category-tabs');
 const statusText = $('#connection-status');
 const toast = $('#toast');
 const teacherClearButton = $('#teacher-clear');
+const teacherModeButton = $('#teacher-mode');
 
 const categories = [
   { id: 'places', label: 'Places', icon: '🏫', color: '#3786e8' },
@@ -28,6 +29,10 @@ let stageCollection;
 let unsubscribeStage;
 let dragState = null;
 let toastTimeout;
+let teacherMode = false;
+let teacherEditApp;
+let teacherEditAuth;
+let teacherEditCollection;
 
 function getOrCreateLocalId() {
   const key = 'picture-stage-author-id';
@@ -116,12 +121,13 @@ function renderStage() {
   ordered.forEach((item) => {
     const piece = document.createElement('div');
     const mine = item.authorId === authorId;
-    piece.className = `stage-piece${mine ? ' is-mine' : ' is-locked'}`;
+    const canEdit = mine || teacherMode;
+    piece.className = `stage-piece${canEdit ? ' is-mine' : ' is-locked'}`;
     piece.dataset.id = item.id;
     piece.style.left = `${item.x}%`;
     piece.style.top = `${item.y}%`;
     piece.style.width = `${item.width}%`;
-    piece.setAttribute('aria-label', `${item.name}${mine ? ', yours; movable' : ', view only'}`);
+    piece.setAttribute('aria-label', `${item.name}${mine ? ', yours; movable' : teacherMode ? ', teacher editable' : ', view only'}`);
 
     const image = document.createElement('img');
     image.src = item.src;
@@ -129,11 +135,11 @@ function renderStage() {
     image.draggable = false;
     piece.append(image);
 
-    if (mine) {
+    if (canEdit) {
       const deleteButton = document.createElement('button');
       deleteButton.type = 'button';
       deleteButton.className = 'piece-delete';
-      deleteButton.setAttribute('aria-label', `Remove ${item.name}`);
+      deleteButton.setAttribute('aria-label', `${teacherMode && !mine ? 'Teacher remove' : 'Remove'} ${item.name}`);
       deleteButton.textContent = '×';
       deleteButton.addEventListener('pointerdown', (event) => event.stopPropagation());
       deleteButton.addEventListener('click', (event) => {
@@ -232,9 +238,10 @@ async function endDrag(event) {
   dragState = null;
   element.removeEventListener('pointermove', movePiece);
   const item = stageItems.get(id);
-  if (!item || !stageCollection) return;
+  const collection = teacherMode && teacherEditCollection ? teacherEditCollection : stageCollection;
+  if (!item || !collection) return;
   try {
-    await stageCollection.doc(id).update({ x: item.x, y: item.y, width: item.width });
+    await collection.doc(id).update({ x: item.x, y: item.y, width: item.width });
   } catch (error) {
     showToast(`Could not save picture position: ${error.message}`);
     console.error('Could not save picture position.', error);
@@ -243,10 +250,11 @@ async function endDrag(event) {
 
 async function removeItem(id) {
   const item = stageItems.get(id);
-  if (!item || item.authorId !== authorId) return;
+  if (!item || (item.authorId !== authorId && !teacherMode)) return;
+  const collection = teacherMode && teacherEditCollection ? teacherEditCollection : stageCollection;
   try {
-    if (stageCollection) {
-      await stageCollection.doc(id).delete();
+    if (collection) {
+      await collection.doc(id).delete();
     } else {
       stageItems.delete(id);
       renderStage();
@@ -266,7 +274,7 @@ async function clearStage() {
     showToast('Set the teacher account email in firebase-config.js first.');
     return;
   }
-  const password = await requestTeacherPassword();
+  const password = await requestTeacherPassword('Clear the shared stage?', 'Clear Stage');
   if (password === null) return;
   if (!password) {
     showToast('Enter the teacher password to continue.');
@@ -275,7 +283,8 @@ async function clearStage() {
 
   let teacherApp;
   try {
-    teacherApp = firebase.initializeApp(firebaseConfig, 'teacher-clear');
+    teacherApp = firebase.apps.find((app) => app.name === 'teacher-clear')
+      || firebase.initializeApp(firebaseConfig, 'teacher-clear');
     const teacherAuth = teacherApp.auth();
     await teacherAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
     const teacherItems = teacherApp.firestore().collection('stages').doc('main').collection('items');
@@ -303,19 +312,75 @@ async function clearStage() {
   }
 }
 
-function requestTeacherPassword() {
+async function toggleTeacherMode() {
+  if (teacherMode) {
+    try {
+      await teacherEditAuth.signOut();
+    } catch (error) {
+      console.error('Could not end teacher mode cleanly.', error);
+    }
+    teacherMode = false;
+    teacherEditCollection = null;
+    teacherModeButton.textContent = 'Teacher mode';
+    teacherModeButton.setAttribute('aria-pressed', 'false');
+    teacherModeButton.classList.remove('is-active');
+    renderStage();
+    showToast('Teacher mode is off.');
+    return;
+  }
+  if (!firebaseConfigured || !window.firebase) {
+    showToast('Connect Firebase before turning on teacher mode.');
+    return;
+  }
+
+  const password = await requestTeacherPassword('Turn on teacher mode', 'Unlock');
+  if (password === null) return;
+  if (!password) {
+    showToast('Enter the teacher password to continue.');
+    return;
+  }
+
+  try {
+    teacherEditApp = firebase.apps.find((app) => app.name === 'teacher-edit')
+      || firebase.initializeApp(firebaseConfig, 'teacher-edit');
+    teacherEditAuth = teacherEditApp.auth();
+    await teacherEditAuth.setPersistence(firebase.auth.Auth.Persistence.NONE);
+    await teacherEditAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
+    teacherEditCollection = teacherEditApp.firestore().collection('stages').doc('main').collection('items');
+    teacherMode = true;
+    teacherModeButton.textContent = 'Exit teacher mode';
+    teacherModeButton.setAttribute('aria-pressed', 'true');
+    teacherModeButton.classList.add('is-active');
+    renderStage();
+    showToast('Teacher mode is on. You can organize every picture.');
+  } catch (error) {
+    if (teacherEditAuth) {
+      try {
+        await teacherEditAuth.signOut();
+      } catch (signOutError) {
+        console.error('Could not sign out after teacher mode failed.', signOutError);
+      }
+    }
+    showToast(error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential'
+      ? 'That teacher password did not work.'
+      : `Could not turn on teacher mode: ${error.message}`);
+    console.error('Could not turn on teacher mode.', error);
+  }
+}
+
+function requestTeacherPassword(title, confirmLabel) {
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'password-dialog';
     dialog.setAttribute('aria-labelledby', 'teacher-password-title');
     dialog.innerHTML = `
       <form class="password-dialog-form">
-        <h2 id="teacher-password-title">Clear the shared stage?</h2>
+        <h2 id="teacher-password-title">${title}</h2>
         <label for="teacher-password-input">Teacher account password</label>
         <input id="teacher-password-input" name="password" type="password" autocomplete="current-password" />
         <div class="password-dialog-actions">
           <button class="password-cancel" type="button">Cancel</button>
-          <button class="password-confirm" type="submit">Clear Stage</button>
+          <button class="password-confirm" type="submit">${confirmLabel}</button>
         </div>
       </form>`;
 
@@ -440,5 +505,6 @@ function startFirebase() {
 renderTabs();
 renderCardTray();
 drawQrCode();
+teacherModeButton.addEventListener('click', toggleTeacherMode);
 teacherClearButton.addEventListener('click', clearStage);
 startFirebase();
