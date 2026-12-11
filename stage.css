@@ -37,6 +37,21 @@ button:focus-visible { outline: 3px solid #182a20; outline-offset: 3px; }
 }
 .teacher-clear:hover { background: #ffe2dc; }
 
+.password-dialog {
+  width: min(420px, calc(100vw - 32px)); padding: 24px; border: 1px solid #dce7dc;
+  border-radius: 18px; color: #23332c; background: #fffefa; box-shadow: 0 18px 60px #17281e40;
+}
+.password-dialog::backdrop { background: #14231c80; }
+.password-dialog-form { display: grid; gap: 12px; }
+.password-dialog h2 { margin: 0 0 4px; color: #244b34; font-size: 19px; }
+.password-dialog label { color: #526457; font-size: 13px; font-weight: 700; }
+.password-dialog input { width: 100%; padding: 11px 12px; border: 1px solid #bdcdbf; border-radius: 9px; font: inherit; }
+.password-dialog input:focus { outline: 3px solid #3786e866; border-color: #3786e8; }
+.password-dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 8px; }
+.password-dialog-actions button { padding: 10px 13px; border: 0; border-radius: 9px; font: inherit; font-weight: 700; cursor: pointer; }
+.password-cancel { background: #edf2ed; }
+.password-confirm { background: #e9675d; color: #fff; }
+
 .stage-area { position: relative; flex: 1 1 auto; min-height: 340px; padding: clamp(12px, 2vw, 24px); }
 .stage-frame {
   position: relative; width: 100%; height: 100%; min-height: 340px; overflow: hidden;
@@ -145,4 +160,3 @@ button:focus-visible { outline: 3px solid #182a20; outline-offset: 3px; }
   .category-tab { font-size: 8px; }
   .tab-icon { font-size: 18px; }
 }
-
