@@ -1,43 +1,36 @@
 window.STAGE_ID = 'colors-shapes';
-window.STAGE_TITLE = 'Colors & Shapes Stage';
-window.STAGE_CATEGORIES = [
-  { id: 'colors', label: 'Colors', icon: '🎨', color: '#5a8bd8' },
-  { id: 'shapes', label: 'Shapes', icon: '🔷', color: '#8b6ac8' }
+window.STAGE_TITLE = 'Shape Studio';
+window.SHAPE_STUDIO = true;
+window.STAGE_CATEGORIES = [{ id: 'shapes', label: 'Geometric shapes', icon: '⬡', color: '#3786e8' }];
+window.SHAPE_COLORS = [
+  { name: 'Blue', value: '#3786e8' }, { name: 'Red', value: '#ef4444' },
+  { name: 'Yellow', value: '#f5c518' }, { name: 'Green', value: '#22a45a' },
+  { name: 'Purple', value: '#9b51e0' }, { name: 'Orange', value: '#f28c28' },
+  { name: 'Pink', value: '#ec4899' }, { name: 'Black', value: '#252525' }
 ];
 
-const toSvgDataUri = (svg) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
-const cardSvg = (name, visual) => toSvgDataUri(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 170"><rect x="3" y="3" width="234" height="164" rx="18" fill="#fffefa" stroke="#e5ece6" stroke-width="6"/>${visual}<text x="120" y="151" text-anchor="middle" font-family="Arial,sans-serif" font-size="21" font-weight="700" fill="#34463b">${name}</text></svg>`
-);
+const shapePaths = {
+  circle: '<circle cx="50" cy="50" r="43"/>',
+  triangle: '<polygon points="50,5 96,91 4,91"/>',
+  square: '<rect x="8" y="8" width="84" height="84"/>',
+  rectangle: '<rect x="4" y="23" width="92" height="54"/>',
+  diamond: '<polygon points="50,3 97,50 50,97 3,50"/>',
+  oval: '<ellipse cx="50" cy="50" rx="47" ry="31"/>',
+  pentagon: '<polygon points="50,3 97,38 79,94 21,94 3,38"/>',
+  hexagon: '<polygon points="25,4 75,4 98,50 75,96 25,96 2,50"/>',
+  star: '<polygon points="50,2 61,36 97,36 68,57 79,93 50,71 21,93 32,57 3,36 39,36"/>',
+  heart: '<path d="M50 90 12 53C-7 32 8 5 30 8c10 1 17 8 20 17 5-10 13-17 24-17 22 0 34 27 15 46Z"/>',
+  trapezoid: '<polygon points="25,12 75,12 98,88 2,88"/>',
+  parallelogram: '<polygon points="28,8 98,8 72,92 2,92"/>'
+};
 
-const colors = [
-  ['Red', '#e84c4c'], ['Orange', '#f28b32'], ['Yellow', '#f2cb38'],
-  ['Green', '#42a66b'], ['Blue', '#3786e8'], ['Purple', '#8b63c7'],
-  ['Pink', '#e978a7'], ['Brown', '#95633f'], ['Black', '#30343b'],
-  ['White', '#ffffff'], ['Gray', '#969da3'], ['Gold', '#d8aa35']
-];
+window.shapeSvg = function shapeSvg(shape, color) {
+  const geometry = shapePaths[shape] || shapePaths.circle;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${geometry.replace('/>', ` fill="${color}" stroke="#263238" stroke-width="2" stroke-linejoin="round"/>`)}</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+};
 
-window.CARD_CATALOG = colors.map(([name, color]) => ({
-  name,
-  category: 'colors',
-  src: cardSvg(name, `<rect x="70" y="23" width="100" height="91" rx="15" fill="${color}" stroke="#34463b" stroke-width="4"/>`)
+window.CARD_CATALOG = Object.keys(shapePaths).map((shape) => ({
+  name: shape[0].toUpperCase() + shape.slice(1), category: 'shapes', shape,
+  src: window.shapeSvg(shape, '#3786e8')
 }));
-
-const shapes = [
-  ['Circle', '<circle cx="120" cy="68" r="43" fill="#e84c4c"/>'],
-  ['Square', '<rect x="77" y="25" width="86" height="86" rx="4" fill="#3786e8"/>'],
-  ['Triangle', '<polygon points="120,21 169,111 71,111" fill="#f2cb38"/>'],
-  ['Rectangle', '<rect x="61" y="39" width="118" height="60" rx="5" fill="#42a66b"/>'],
-  ['Oval', '<ellipse cx="120" cy="68" rx="57" ry="37" fill="#e978a7"/>'],
-  ['Diamond', '<polygon points="120,19 170,68 120,117 70,68" fill="#8b63c7"/>'],
-  ['Star', '<polygon points="120,17 134,51 170,53 143,76 152,112 120,92 88,112 97,76 70,53 106,51" fill="#f28b32"/>'],
-  ['Heart', '<path d="M120 112 76 71C49 45 87 18 108 43l12 13 12-13c22-25 59 2 32 28z" fill="#e84c4c"/>'],
-  ['Crescent', '<path d="M145 25a47 47 0 1 0 0 86 39 39 0 0 1 0-86z" fill="#3786e8"/>'],
-  ['Hexagon', '<polygon points="88,23 152,23 184,68 152,113 88,113 56,68" fill="#42a66b"/>']
-];
-
-window.CARD_CATALOG.push(...shapes.map(([name, visual]) => ({
-  name,
-  category: 'shapes',
-  src: cardSvg(name, visual)
-})));
