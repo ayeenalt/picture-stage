@@ -4,6 +4,7 @@ const cardTray = $('#card-tray');
 const tabBar = $('#category-tabs');
 const statusText = $('#connection-status');
 const toast = $('#toast');
+const teacherLockButton = $('#teacher-lock');
 const teacherClearButton = $('#teacher-clear');
 const teacherModeButton = $('#teacher-mode');
 
@@ -27,9 +28,11 @@ let authorId = previewAuthorId;
 let firestore;
 let stageCollection;
 let unsubscribeStage;
+let unsubscribeLock;
 let dragState = null;
 let toastTimeout;
 let teacherMode = false;
+let stageLocked = false;
 let teacherEditApp;
 let teacherEditAuth;
 let teacherEditCollection;
@@ -98,7 +101,8 @@ function renderCardTray() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'picture-choice';
-    button.title = `Add ${card.name} to the stage`;
+    button.disabled = stageLocked && !teacherMode;
+    button.title = button.disabled ? 'The teacher has locked the stage' : `Add ${card.name} to the stage`;
     const image = document.createElement('img');
     image.src = card.src;
     image.alt = '';
@@ -121,7 +125,7 @@ function renderStage() {
   ordered.forEach((item) => {
     const piece = document.createElement('div');
     const mine = item.authorId === authorId;
-    const canEdit = mine || teacherMode;
+    const canEdit = teacherMode || (mine && !stageLocked);
     piece.className = `stage-piece${canEdit ? ' is-mine' : ' is-locked'}`;
     piece.dataset.id = item.id;
     piece.style.left = `${item.x}%`;
@@ -168,17 +172,19 @@ function renderStage() {
 
 async function addCard(card) {
   const offset = (stageItems.size % 7) * 2.2;
+  const teacherUser = teacherMode && teacherEditAuth ? teacherEditAuth.currentUser : null;
   const item = {
     name: card.name,
     src: card.src,
     x: Math.max(2, Math.min(78, 35 + offset)),
     y: Math.max(3, Math.min(72, 31 + offset)),
     width: 18,
-    authorId
+    authorId: teacherUser ? teacherUser.uid : authorId
   };
   try {
-    if (stageCollection) {
-      const reference = stageCollection.doc();
+    const collection = teacherUser && teacherEditCollection ? teacherEditCollection : stageCollection;
+    if (collection) {
+      const reference = collection.doc();
       await reference.set({ ...item, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     } else {
       item.id = `local-${createId()}`;
@@ -328,6 +334,7 @@ async function toggleTeacherMode() {
     teacherModeButton.setAttribute('aria-pressed', 'false');
     teacherModeButton.classList.remove('is-active');
     renderStage();
+    renderCardTray();
     showToast('Teacher mode is off.');
     return;
   }
@@ -355,6 +362,7 @@ async function toggleTeacherMode() {
     teacherModeButton.setAttribute('aria-pressed', 'true');
     teacherModeButton.classList.add('is-active');
     renderStage();
+    renderCardTray();
     showToast('Teacher mode is on. You can organize every picture.');
   } catch (error) {
     if (teacherEditAuth) {
@@ -369,6 +377,72 @@ async function toggleTeacherMode() {
       : `Could not turn on teacher mode: ${error.message}`);
     console.error('Could not turn on teacher mode.', error);
   }
+}
+
+async function toggleStageLock() {
+  if (!firebaseConfigured || !firestore) {
+    showToast('Connect Firebase before changing the stage lock.');
+    return;
+  }
+
+  const nextLocked = !stageLocked;
+  let actionAuth = teacherMode && teacherEditAuth && teacherEditAuth.currentUser ? teacherEditAuth : null;
+  let actionApp = actionAuth ? teacherEditApp : null;
+  let temporarySignIn = false;
+
+  if (!actionAuth) {
+    if (!firebaseConfig.teacherEmail) {
+      showToast('Set the teacher account email in firebase-config.js first.');
+      return;
+    }
+    const password = await requestTeacherPassword(
+      nextLocked ? 'Lock the shared stage?' : 'Unlock the shared stage?',
+      nextLocked ? 'Lock Stage' : 'Unlock Stage'
+    );
+    if (password === null) return;
+    if (!password) {
+      showToast('Enter the teacher password to continue.');
+      return;
+    }
+    try {
+      actionApp = firebase.apps.find((app) => app.name === 'teacher-lock')
+        || firebase.initializeApp(firebaseConfig, 'teacher-lock');
+      actionAuth = actionApp.auth();
+      await actionAuth.setPersistence(firebase.auth.Auth.Persistence.NONE);
+      await actionAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
+      temporarySignIn = true;
+    } catch (error) {
+      if (actionAuth) await actionAuth.signOut().catch(() => {});
+      showToast(error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential'
+        ? 'That teacher password did not work.'
+        : `Could not change stage lock: ${error.message}`);
+      return;
+    }
+  }
+
+  try {
+    await actionApp.firestore().collection('settings').doc('stage').set({
+      locked: nextLocked,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    showToast(nextLocked ? 'Stage locked. Students can view but not change it.' : 'Stage unlocked for students.');
+  } catch (error) {
+    showToast(`Could not change stage lock: ${error.message}`);
+    console.error('Could not change the shared stage lock.', error);
+  } finally {
+    if (temporarySignIn && actionAuth) {
+      await actionAuth.signOut().catch((error) => console.error('Could not sign out after changing the stage lock.', error));
+    }
+  }
+}
+
+function updateLiveStageStatus() {
+  teacherLockButton.textContent = stageLocked ? 'Unlock stage' : 'Lock stage';
+  teacherLockButton.setAttribute('aria-pressed', String(stageLocked));
+  teacherLockButton.title = stageLocked
+    ? 'Students can view the stage but cannot change it'
+    : 'Stop students from changing the stage';
+  setStatus(stageLocked ? 'Stage locked · view only' : 'Live stage · everyone is connected', stageLocked ? 'locked' : 'online');
 }
 
 function requestTeacherPassword(title, confirmLabel) {
@@ -470,6 +544,16 @@ function startFirebase() {
         return;
       }
       stageCollection = firestore.collection('stages').doc('main').collection('items');
+      if (unsubscribeLock) unsubscribeLock();
+      unsubscribeLock = firestore.collection('settings').doc('stage').onSnapshot((document) => {
+        stageLocked = document.exists && document.data().locked === true;
+        updateLiveStageStatus();
+        renderStage();
+        renderCardTray();
+      }, (error) => {
+        console.error('Stage lock subscription failed.', error);
+        showToast(`Could not read the stage lock: ${error.message}`);
+      });
       if (unsubscribeStage) unsubscribeStage();
       unsubscribeStage = stageCollection.onSnapshot((snapshot) => {
         stageItems.clear();
@@ -487,7 +571,7 @@ function startFirebase() {
           });
         });
         renderStage();
-        setStatus('Live stage · everyone is connected', 'online');
+        updateLiveStageStatus();
       }, (error) => {
         setStatus('Could not read the shared stage', 'error');
         showToast(`Firestore error: ${error.message}`);
@@ -509,5 +593,6 @@ renderTabs();
 renderCardTray();
 drawQrCode();
 teacherModeButton.addEventListener('click', toggleTeacherMode);
+teacherLockButton.addEventListener('click', toggleStageLock);
 teacherClearButton.addEventListener('click', clearStage);
 startFirebase();
