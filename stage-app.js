@@ -1106,14 +1106,15 @@ function startFirebase() {
   }
   if (!window.firebase || !firebase.apps || !window.FIREBASE_CONFIG) {
     setStatus('Firebase SDK did not load', 'error');
-    showToast('Reload the page when you have an internet connection.');
+    $('#app-access-screen h2').textContent = 'Firebase could not load';
+    $('#app-access-screen p').textContent = 'Check your internet connection, then reload this page to sign in.';
     return;
   }
   try {
     const app = firebase.initializeApp(firebaseConfig);
     const auth = app.auth();
     firestore = app.firestore();
-    auth.onAuthStateChanged((user) => {
+    const handleAuthState = (user) => {
       if (authFlowStarted) return;
       authFlowStarted = true;
       const guestToken = new URLSearchParams(window.location.search).get('guest');
@@ -1166,10 +1167,19 @@ function startFirebase() {
       }).then(() => {
         if (auth.currentUser) initializeStageSession(auth.currentUser, firestore, auth);
       });
+    };
+    let authStateFallbackTimer = window.setTimeout(() => {
+      handleAuthState(auth.currentUser);
+    }, 3000);
+    auth.onAuthStateChanged((user) => {
+      if (authStateFallbackTimer) window.clearTimeout(authStateFallbackTimer);
+      authStateFallbackTimer = null;
+      handleAuthState(user);
     });
   } catch (error) {
     setStatus('Firebase setup is incomplete', 'error');
-    showToast(`Firebase setup error: ${error.message}`);
+    $('#app-access-screen h2').textContent = 'Firebase setup is incomplete';
+    $('#app-access-screen p').textContent = error.message || 'Reload this page and try again.';
     console.error('Firebase initialization failed.', error);
   }
 }
