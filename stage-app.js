@@ -1,5 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
-const stage = $('#stage');
+const stagePanels = { a: $('#stage-a') };
 const cardTray = $('#shape-tray') || $('#card-tray');
 const tabBar = $('#category-tabs');
 const statusText = $('#connection-status');
@@ -8,22 +8,31 @@ const teacherLockButton = $('#teacher-lock');
 const teacherClearButton = $('#teacher-clear');
 const teacherModeButton = $('#teacher-mode');
 const shapeStudio = Boolean(window.SHAPE_STUDIO);
+const firebaseConfig = window.FIREBASE_CONFIG || {};
+let teacherLoginEmail = firebaseConfig.teacherEmail || sessionStorage.getItem('picture-stage-teacher-email') || '';
 
 const defaultCategories = [
-  { id: 'places', label: 'Places', icon: '🏫', color: '#3786e8' },
-  { id: 'family', label: 'Family', icon: '👨‍👩‍👧‍👦', color: '#f39a3c' },
-  { id: 'personality', label: 'Personality', icon: '😊', color: '#e9b72e' },
-  { id: 'food', label: 'Food, Drinks & Taste', icon: '🍓', color: '#e85d5d' },
-  { id: 'comments', label: 'Comments & Impression', icon: '💬', color: '#47a879' }
+  { id: 'Places & Things', label: 'Places & Things', icon: '?', color: '#3786e8' },
+  { id: 'People', label: 'People', icon: '?', color: '#f39a3c' },
+  { id: 'Describing Words', label: 'Describing Words', icon: '?', color: '#e9b72e' },
+  { id: 'Food and Drinks', label: 'Food and Drinks', icon: '?', color: '#e85d5d' },
+  { id: 'Taste & Impressions', label: 'Taste & Impressions', icon: '?', color: '#47a879' },
+  { id: 'Sentence starters', label: 'Sentence starters', icon: 'T', color: '#8a69c7' }
 ];
+const sentenceStarters = [
+  'I live in _____.', 'We have _____.', "It's _____.", 'I like ____.',
+  'She is my _____.', 'He is my _____.', 'He is _____.', 'She is _____.'
+].map((text) => ({ name: text, text, group: 'Sentence starters', kind: 'prompt' }));
 const categories = window.STAGE_CATEGORIES || defaultCategories;
 
 const tastes = new Set(['bitter', 'sweet', 'salty', 'sour', 'spicy', 'delicious', 'soft', 'hard', 'cold', 'hot']);
 const catalog = window.CARD_CATALOG || [];
-const stageId = window.STAGE_ID || 'main';
+const stageId = window.STAGE_ID || firebaseConfig.experimentalStageId || 'classroom-35';
 const stageLockId = stageId === 'main' ? 'stage' : stageId;
+const groups = window.STAGE_GROUPS || [];
+const templateGroup = { id: 'template-stage', number: 'T', name: 'Teacher Template' };
+let teacherUserActive = false;
 const stageItems = new Map();
-const firebaseConfig = window.FIREBASE_CONFIG || {};
 const firebaseConfigured = ['apiKey', 'authDomain', 'projectId', 'appId']
   .every((key) => typeof firebaseConfig[key] === 'string' && firebaseConfig[key].trim());
 const previewAuthorId = getOrCreateLocalId();
@@ -42,6 +51,27 @@ let teacherEditAuth;
 let teacherEditCollection;
 let selectedShapeId = null;
 let selectedFill = (window.SHAPE_COLORS && window.SHAPE_COLORS[0].value) || '#3786e8';
+let authFlowStarted = false;
+let guestExpired = false;
+let guestExpiryTimer;
+let guestJoinTimeout;
+let currentGuestLink = '';
+let currentGuestLinkExpiresAt = 0;
+let guestLinkExpiryTimer;
+let stageConfig = {};
+let unsubscribeStageConfig;
+const pageParams = new URLSearchParams(window.location.search);
+const guestLink = pageParams.has('guest');
+const allStagesGuestLink = guestLink && pageParams.get('scope') === 'all';
+let activeGroupId = pageParams.get('group') || '';
+const activePanel = 'a';
+if (guestLink) {
+  $('#app-access-screen h2').textContent = 'Joining as a guest...';
+  $('#app-access-screen p').textContent = 'Connecting you to the shared stages. Please wait.';
+} else {
+  $('#app-access-screen h2').textContent = 'Teacher sign-in required';
+  $('#app-access-screen p').textContent = 'Guests must use the all-stages link created by the host.';
+}
 
 function getOrCreateLocalId() {
   const key = 'picture-stage-author-id';
@@ -63,16 +93,8 @@ function createId() {
 }
 
 function cardsFor(categoryId) {
-  if (window.STAGE_CATEGORIES) return catalog.filter((card) => card.category === categoryId);
-  if (categoryId === 'places') return catalog.filter((card) => card.group === 'Places & Things');
-  if (categoryId === 'family') return catalog.filter((card) => card.group === 'People');
-  if (categoryId === 'personality') return catalog.filter((card) => card.group === 'Describing Words');
-  if (categoryId === 'food') {
-    const food = catalog.filter((card) => card.group === 'Food and Drinks').slice(0, 20);
-    const taste = catalog.filter((card) => card.group === 'Taste & Impressions' && tastes.has(card.name.toLowerCase())).slice(0, 5);
-    return food.concat(taste);
-  }
-  return catalog.filter((card) => card.group === 'Taste & Impressions' && !tastes.has(card.name.toLowerCase()));
+  if (categoryId === 'Sentence starters') return sentenceStarters;
+  return catalog.filter((card) => card.group === categoryId);
 }
 
 function renderTabs() {
@@ -111,26 +133,35 @@ function renderCardTray() {
     button.className = `picture-choice${shapeStudio ? ' shape-choice' : ''}`;
     button.disabled = stageLocked && !teacherMode;
     button.title = button.disabled ? 'The teacher has locked the stage' : `Add ${card.name} to the stage`;
-    const image = document.createElement('img');
-    image.src = shapeStudio ? window.shapeSvg(card.shape, selectedFill) : card.src;
-    image.alt = '';
-    image.draggable = false;
-    image.addEventListener('error', () => {
-      button.disabled = true;
-      button.title = `Could not load ${card.name}`;
-    });
+    if (card.kind === 'prompt') {
+      const prompt = document.createElement('span');
+      prompt.className = 'prompt-choice';
+      prompt.textContent = card.text;
+      button.append(prompt);
+    } else {
+      const image = document.createElement('img');
+      image.src = shapeStudio ? window.shapeSvg(card.shape, selectedFill) : card.src;
+      image.alt = '';
+      image.draggable = false;
+      image.addEventListener('error', () => {
+        button.disabled = true;
+        button.title = `Could not load ${card.name}`;
+      });
+      button.append(image);
+    }
     const label = document.createElement('span');
     label.textContent = card.name;
-    button.append(image, label);
+    button.append(label);
     button.addEventListener('click', () => addCard(card));
     cardTray.append(button);
   });
 }
 
 function renderStage() {
-  stage.querySelectorAll('.stage-piece').forEach((piece) => piece.remove());
+  Object.values(stagePanels).forEach((panel) => panel.querySelectorAll('.stage-piece').forEach((piece) => piece.remove()));
   const ordered = Array.from(stageItems.values()).sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
   ordered.forEach((item) => {
+    const itemPanel = stagePanels.a;
     const piece = document.createElement('div');
     const mine = item.authorId === authorId;
     const canEdit = teacherMode || (mine && !stageLocked);
@@ -141,11 +172,18 @@ function renderStage() {
     piece.style.width = `${item.width}%`;
     piece.setAttribute('aria-label', `${item.name}${mine ? ', yours; movable' : teacherMode ? ', teacher editable' : ', view only'}`);
 
-    const image = document.createElement('img');
-    image.src = item.src;
-    image.alt = item.name;
-    image.draggable = false;
-    if (shapeStudio) image.style.transform = `rotate(${item.rotation || 0}deg)`;
+    let image;
+    if (item.kind === 'prompt') {
+      image = document.createElement('span');
+      image.className = 'stage-prompt';
+      image.textContent = item.text || item.name;
+    } else {
+      image = document.createElement('img');
+      image.src = item.src;
+      image.alt = item.name;
+      image.draggable = false;
+      if (shapeStudio) image.style.transform = `rotate(${item.rotation || 0}deg)`;
+    }
     piece.append(image);
 
     if (shapeStudio) {
@@ -161,7 +199,7 @@ function renderStage() {
       deleteButton.type = 'button';
       deleteButton.className = 'piece-delete';
       deleteButton.setAttribute('aria-label', `${teacherMode && !mine ? 'Teacher remove' : 'Remove'} ${item.name}`);
-      deleteButton.textContent = '×';
+      deleteButton.textContent = 'x';
       deleteButton.addEventListener('pointerdown', (event) => event.stopPropagation());
       deleteButton.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -181,26 +219,37 @@ function renderStage() {
         if (event.target === piece || event.target === image) beginDrag(event, item, 'move');
       });
     }
-    stage.append(piece);
+    itemPanel.append(piece);
   });
-  $('#stage-empty').hidden = stageItems.size > 0;
+  Object.entries(stagePanels).forEach(([panelId, panel]) => {
+    const empty = $(`#stage-empty-${panelId}`);
+    empty.hidden = ordered.length > 0;
+    panel.dataset.active = 'true';
+  });
   if (shapeStudio) updateShapeToolState();
 }
 
 async function addCard(card) {
   const offset = (stageItems.size % 7) * 2.2;
-  const teacherUser = teacherMode && teacherEditAuth ? teacherEditAuth.currentUser : null;
+  const writeUser = stageCollection && window.firebase ? firebase.auth().currentUser : null;
+  if (stageCollection && !writeUser) {
+    showToast('Your session ended. Reload the page and reopen the guest link.');
+    return;
+  }
   const item = {
     name: card.name,
-    src: shapeStudio ? window.shapeSvg(card.shape, selectedFill) : card.src,
+    src: card.kind === 'prompt' ? '' : (shapeStudio ? window.shapeSvg(card.shape, selectedFill) : card.src),
+    ...(card.kind === 'prompt' ? { kind: 'prompt', text: card.text } : {}),
     ...(shapeStudio ? { shape: card.shape, fill: selectedFill, rotation: 0 } : {}),
     x: Math.max(2, Math.min(78, 35 + offset)),
     y: Math.max(3, Math.min(72, 31 + offset)),
     width: 18,
-    authorId: teacherUser ? teacherUser.uid : authorId
+    authorId: writeUser ? writeUser.uid : authorId,
+    groupId: activeGroupId,
+    panel: activePanel
   };
   try {
-    const collection = teacherUser && teacherEditCollection ? teacherEditCollection : stageCollection;
+    const collection = stageCollection;
     if (collection) {
       const reference = collection.doc();
       await reference.set({ ...item, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
@@ -209,6 +258,7 @@ async function addCard(card) {
       item.id = `local-${createId()}`;
       item.createdAtMs = Date.now();
       stageItems.set(item.id, item);
+      savePreviewGroup();
       if (shapeStudio) selectedShapeId = item.id;
       renderStage();
       setStatus('Preview only · Firebase setup needed', 'preview');
@@ -223,7 +273,9 @@ function beginDrag(event, item, mode) {
   if (event.button !== undefined && event.button !== 0) return;
   event.preventDefault();
   event.stopPropagation();
-  const rect = stage.getBoundingClientRect();
+  const panel = event.currentTarget.closest('.panel-stage');
+  if (!panel) return;
+  const rect = panel.getBoundingClientRect();
   dragState = {
     id: item.id,
     pointerId: event.pointerId,
@@ -367,10 +419,6 @@ async function clearStage() {
     showToast('Connect Firebase before clearing the shared stage.');
     return;
   }
-  if (!firebaseConfig.teacherEmail) {
-    showToast('Set the teacher account email in firebase-config.js first.');
-    return;
-  }
   const password = await requestTeacherPassword('Clear the shared stage?', 'Clear Stage');
   if (password === null) return;
   if (!password) {
@@ -383,14 +431,14 @@ async function clearStage() {
     teacherApp = firebase.apps.find((app) => app.name === 'teacher-clear')
       || firebase.initializeApp(firebaseConfig, 'teacher-clear');
     const teacherAuth = teacherApp.auth();
-    await teacherAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
+    await teacherAuth.signInWithEmailAndPassword(teacherLoginEmail, password);
     const teacherItems = teacherApp.firestore().collection('stages').doc(stageId).collection('items');
-    let remaining = await teacherItems.get();
+    let remaining = await teacherItems.where('groupId', '==', activeGroupId).get();
     while (!remaining.empty) {
       const batch = teacherApp.firestore().batch();
       remaining.docs.slice(0, 450).forEach((document) => batch.delete(document.ref));
       await batch.commit();
-      remaining = await teacherItems.get();
+      remaining = await teacherItems.where('groupId', '==', activeGroupId).get();
     }
     await teacherAuth.signOut();
     showToast('Stage cleared for everyone.');
@@ -443,7 +491,7 @@ async function toggleTeacherMode() {
       || firebase.initializeApp(firebaseConfig, 'teacher-edit');
     teacherEditAuth = teacherEditApp.auth();
     await teacherEditAuth.setPersistence(firebase.auth.Auth.Persistence.NONE);
-    await teacherEditAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
+    await teacherEditAuth.signInWithEmailAndPassword(teacherLoginEmail, password);
     teacherEditCollection = teacherEditApp.firestore().collection('stages').doc(stageId).collection('items');
     teacherMode = true;
     teacherModeButton.textContent = 'Exit teacher mode';
@@ -479,10 +527,6 @@ async function toggleStageLock() {
   let temporarySignIn = false;
 
   if (!actionAuth) {
-    if (!firebaseConfig.teacherEmail) {
-      showToast('Set the teacher account email in firebase-config.js first.');
-      return;
-    }
     const password = await requestTeacherPassword(
       nextLocked ? 'Lock the shared stage?' : 'Unlock the shared stage?',
       nextLocked ? 'Lock Stage' : 'Unlock Stage'
@@ -497,7 +541,7 @@ async function toggleStageLock() {
         || firebase.initializeApp(firebaseConfig, 'teacher-lock');
       actionAuth = actionApp.auth();
       await actionAuth.setPersistence(firebase.auth.Auth.Persistence.NONE);
-      await actionAuth.signInWithEmailAndPassword(firebaseConfig.teacherEmail, password);
+      await actionAuth.signInWithEmailAndPassword(teacherLoginEmail, password);
       temporarySignIn = true;
     } catch (error) {
       if (actionAuth) await actionAuth.signOut().catch(() => {});
@@ -541,18 +585,24 @@ function requestTeacherPassword(title, confirmLabel) {
     dialog.innerHTML = `
       <form class="password-dialog-form">
         <h2 id="teacher-password-title">${title}</h2>
+        ${teacherLoginEmail ? '' : '<label for="teacher-email-input">Teacher account email</label><input id="teacher-email-input" name="email" type="email" autocomplete="username" required />'}
         <label for="teacher-password-input">Teacher account password</label>
-        <input id="teacher-password-input" name="password" type="password" autocomplete="current-password" />
+        <input id="teacher-password-input" name="password" type="password" autocomplete="current-password" required />
         <div class="password-dialog-actions">
           <button class="password-cancel" type="button">Cancel</button>
           <button class="password-confirm" type="submit">${confirmLabel}</button>
         </div>
       </form>`;
 
-    const input = dialog.querySelector('input');
+    const input = dialog.querySelector('[name="password"]');
     dialog.querySelector('.password-cancel').addEventListener('click', () => dialog.close('cancel'));
     dialog.querySelector('form').addEventListener('submit', (event) => {
       event.preventDefault();
+      const emailInput = dialog.querySelector('[name="email"]');
+      if (emailInput) {
+        teacherLoginEmail = emailInput.value.trim();
+        sessionStorage.setItem('picture-stage-teacher-email', teacherLoginEmail);
+      }
       dialog.close('confirm');
     });
     dialog.addEventListener('close', () => {
@@ -580,23 +630,426 @@ function showToast(message) {
 
 function drawQrCode() {
   const qrContainer = $('#qr-code');
-  if (!/^https?:$/.test(window.location.protocol)) {
-    qrContainer.textContent = 'Publish to GitHub Pages to make your QR code';
-    return;
-  }
-  if (typeof window.QRCode !== 'function') {
-    qrContainer.textContent = 'QR code library did not load';
-    return;
-  }
   qrContainer.replaceChildren();
+  if (currentGuestLink && currentGuestLinkExpiresAt > Date.now()) {
+    drawQrForUrl(currentGuestLink);
+    $('#qr-label').textContent = 'All stages · expires in 1 hour';
+    return;
+  }
+  if (activeGroupId === templateGroup.id) {
+    $('#qr-label').textContent = 'Teacher-only template';
+    qrContainer.textContent = 'Private';
+  } else {
+    $('#qr-label').textContent = 'All-stages guest QR';
+    qrContainer.textContent = 'Click New 1-hour link for all stages';
+  }
+}
+
+function drawQrForUrl(url) {
+  const qrContainer = $('#qr-code');
+  qrContainer.replaceChildren();
+  if (typeof window.QRCode !== 'function') {
+    qrContainer.textContent = 'QR library unavailable';
+    return;
+  }
   new window.QRCode(qrContainer, {
-    text: window.location.href.split('#')[0],
+    text: url,
     width: 104,
     height: 104,
     colorDark: '#21352c',
     colorLight: '#ffffff',
     correctLevel: window.QRCode.CorrectLevel.M
   });
+}
+
+async function createGuestLink() {
+  if (!firebase || !firebase.firestore || !window.crypto?.getRandomValues) {
+    showToast('Firebase Firestore and a secure browser are required to create guest links.');
+    return;
+  }
+  const teacher = firebase.auth().currentUser;
+  if (!teacher || teacher.uid !== 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2') {
+    showToast('Sign in as the teacher to create a guest link.');
+    return;
+  }
+  if (activeGroupId === templateGroup.id) {
+    showToast('The teacher template is private. Open the stage list to make a guest link for Stages 1?35.');
+    return;
+  }
+  const isAllStages = true;
+  try {
+    const bytes = new Uint8Array(32);
+    window.crypto.getRandomValues(bytes);
+    const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const expiresAt = Date.now() + 60 * 60 * 1000;
+    const linkGroupId = isAllStages ? 'all-stages' : activeGroupId;
+    const opened = await firestore.runTransaction(async (transaction) => {
+      const settingsRef = firestore.collection('settings').doc('stage-groups');
+      const settingsSnapshot = await transaction.get(settingsRef);
+      const currentGroups = settingsSnapshot.exists ? (settingsSnapshot.data().groups || {}) : {};
+      const nextGroups = { ...currentGroups };
+      if (isAllStages) {
+        groups.forEach((group) => {
+          const saved = currentGroups[group.id] || {};
+          nextGroups[group.id] = {
+            ...saved,
+            name: saved.name || group.name,
+            active: true,
+            generation: (Number(saved.generation) || 0) + (saved.active === false ? 1 : 0)
+          };
+        });
+      } else {
+        const group = groups.find((item) => item.id === activeGroupId);
+        if (!group) throw new Error('Choose one of Stages 1?35, or return to the stage list for an all-stage link.');
+        const saved = currentGroups[activeGroupId] || stageConfig[activeGroupId] || {};
+        nextGroups[activeGroupId] = {
+          ...saved,
+          name: saved.name || group.name,
+          active: true,
+          generation: (Number(saved.generation) || 0) + (saved.active === false ? 1 : 0)
+        };
+      }
+      transaction.set(settingsRef, { groups: nextGroups });
+      return nextGroups;
+    });
+    stageConfig = opened;
+    renderGroupGrid();
+    const linkGeneration = isAllStages ? 0 : opened[activeGroupId].generation || 0;
+    const linkGenerations = isAllStages
+      ? Object.fromEntries(groups.map((group) => [group.id, Number(opened[group.id]?.generation) || 0]))
+      : null;
+    await firestore.collection('guestLinks').doc(token).set({
+      stageId,
+      groupId: linkGroupId,
+      panel: 'a',
+      generation: linkGeneration,
+      ...(isAllStages ? { generations: linkGenerations } : {}),
+      expiresAt: firebase.firestore.Timestamp.fromMillis(expiresAt),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+      createdBy: teacher.uid
+    });
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.searchParams.set('guest', token);
+    url.searchParams.set('expires', String(expiresAt));
+    if (isAllStages) url.searchParams.set('scope', 'all');
+    else url.searchParams.set('group', activeGroupId);
+    const link = url.toString();
+    currentGuestLink = link;
+    currentGuestLinkExpiresAt = expiresAt;
+    $('#guest-link-url').value = link;
+    $('#guest-link-banner').hidden = false;
+    if (guestLinkExpiryTimer) window.clearTimeout(guestLinkExpiryTimer);
+    guestLinkExpiryTimer = window.setTimeout(() => {
+      currentGuestLink = '';
+      currentGuestLinkExpiresAt = 0;
+      $('#guest-link-banner').hidden = true;
+      drawQrCode();
+    }, Math.max(0, expiresAt - Date.now()));
+    drawQrForUrl(link);
+    $('#qr-label').textContent = 'All stages · expires in 1 hour';
+    try {
+      await navigator.clipboard.writeText(link);
+      showToast(isAllStages
+        ? 'All-stage guest link created, copied, and shown as a QR code.'
+        : 'Stage guest link created, copied, and shown as a QR code.');
+    } catch {
+      showToast('Guest link created and shown as a QR code. Copy the address from the browser if needed.');
+    }
+  } catch (error) {
+    showToast(`Could not create guest link: ${error.message}`);
+    console.error('Guest link creation failed.', error);
+  }
+}
+
+function renderGroupGrid() {
+  const grid = $('#group-grid');
+  if (!grid) return;
+  grid.replaceChildren();
+  groups.forEach((group) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'group-card';
+    button.setAttribute('aria-label', `Open stage ${group.number}, ${group.name}`);
+    button.disabled = guestLink && stageConfig[group.id]?.active === false;
+    const number = document.createElement('span');
+    number.className = 'group-number';
+    number.textContent = group.number;
+    const name = document.createElement('span');
+    name.className = 'group-name';
+    name.textContent = stageConfig[group.id]?.name || group.name;
+    const availability = document.createElement('span');
+    availability.className = 'stage-availability';
+    const stageIsOpen = stageConfig[group.id]?.active !== false;
+    availability.textContent = stageIsOpen ? 'Open' : 'Closed';
+    availability.dataset.active = String(stageIsOpen);
+    button.append(number, name, availability);
+    button.addEventListener('click', () => selectGroup(group.id));
+    grid.append(button);
+  });
+  if (teacherUserActive) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'group-card template-group-card';
+    button.setAttribute('aria-label', 'Open the private teacher template stage');
+    const badge = document.createElement('span');
+    badge.className = 'group-number';
+    badge.textContent = 'T';
+    const name = document.createElement('span');
+    name.className = 'group-name';
+    name.textContent = templateGroup.name;
+    const availability = document.createElement('span');
+    availability.className = 'stage-availability';
+    availability.textContent = 'Host only';
+    button.append(badge, name, availability);
+    button.addEventListener('click', () => selectGroup(templateGroup.id));
+    grid.append(button);
+  }
+}
+
+function renderStageAdmin() {
+  const list = $('#stage-admin-list');
+  if (!list) return;
+  list.replaceChildren();
+  groups.forEach((group) => {
+    const saved = stageConfig[group.id] || {};
+    const row = document.createElement('div');
+    row.className = 'stage-admin-row';
+    const title = document.createElement('label');
+    title.className = 'stage-admin-name';
+    title.textContent = `Stage ${group.number} name`;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 48;
+    input.value = saved.name || group.name;
+    input.setAttribute('aria-label', `Name for stage ${group.number}`);
+    title.append(input);
+    const activeLabel = document.createElement('label');
+    activeLabel.className = 'stage-admin-active';
+    const active = document.createElement('input');
+    active.type = 'checkbox';
+    active.checked = saved.active !== false;
+    activeLabel.append(active, document.createTextNode('Open to guests'));
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'stage-admin-save';
+    save.textContent = 'Save';
+    save.addEventListener('click', async () => {
+      const user = firebase.auth().currentUser;
+      if (!user || user.uid !== 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2') {
+        showToast('Sign in as the teacher to manage stages.');
+        return;
+      }
+      try {
+        const wasActive = saved.active !== false;
+        const nextActive = active.checked;
+        const entry = {
+          name: input.value.trim() || group.name,
+          active: nextActive,
+          generation: (Number(saved.generation) || 0) + (nextActive && !wasActive ? 1 : 0)
+        };
+        await firestore.collection('settings').doc('stage-groups').set({
+          groups: { [group.id]: entry }
+        }, { merge: true });
+        stageConfig[group.id] = entry;
+        renderStageAdmin();
+        renderGroupGrid();
+        showToast(`Stage ${group.number} settings saved.`);
+      } catch (error) {
+        showToast(`Could not save stage settings: ${error.message}`);
+      }
+    });
+    row.append(title, activeLabel, save);
+    list.append(row);
+  });
+}
+
+function subscribeToStageConfig(db, user) {
+  const host = user && user.uid === 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2';
+  teacherUserActive = Boolean(host);
+  $('#manage-stages').hidden = !host;
+  if (!host) {
+    if (guestLink) {
+      if (unsubscribeStageConfig) unsubscribeStageConfig();
+      unsubscribeStageConfig = db.collection('settings').doc('stage-groups').onSnapshot((document) => {
+        stageConfig = document.exists ? (document.data().groups || {}) : {};
+        renderGroupGrid();
+      }, (error) => {
+        console.error('Guest stage list could not load.', error);
+        showToast('Could not load the open stages. Ask the teacher for a new guest link.');
+      });
+    }
+    renderGroupGrid();
+    return;
+  }
+  if (unsubscribeStageConfig) unsubscribeStageConfig();
+  unsubscribeStageConfig = db.collection('settings').doc('stage-groups').onSnapshot((document) => {
+    stageConfig = document.exists ? (document.data().groups || {}) : {};
+    renderStageAdmin();
+    renderGroupGrid();
+    if (activeGroupId) {
+      const selected = groups.find((group) => group.id === activeGroupId);
+      if (selected) $('#active-group-title').textContent = `Stage ${selected.number} | ${stageConfig[selected.id]?.name || selected.name}`;
+    }
+  }, (error) => {
+    console.error('Stage settings subscription failed.', error);
+    showToast(`Could not load stage settings: ${error.message}`);
+  });
+}
+
+function savePreviewGroup() {
+  if (!activeGroupId) return;
+  try {
+    const all = JSON.parse(localStorage.getItem('picture-stage-group-preview') || '{}');
+    all[activeGroupId] = Array.from(stageItems.values());
+    localStorage.setItem('picture-stage-group-preview', JSON.stringify(all));
+  } catch (error) {
+    console.error('Could not save the local group preview.', error);
+  }
+}
+
+function restorePreviewGroup() {
+  stageItems.clear();
+  try {
+    const all = JSON.parse(localStorage.getItem('picture-stage-group-preview') || '{}');
+    (all[activeGroupId] || []).forEach((item) => stageItems.set(item.id, item));
+  } catch (error) {
+    console.error('Could not restore the local group preview.', error);
+  }
+  renderStage();
+}
+
+function subscribeToActiveGroup() {
+  if (!activeGroupId || !stageCollection) return;
+  if (unsubscribeStage) unsubscribeStage();
+  stageItems.clear();
+  renderStage();
+  unsubscribeStage = stageCollection.where('groupId', '==', activeGroupId).onSnapshot((snapshot) => {
+    stageItems.clear();
+    snapshot.forEach((document) => {
+      const data = document.data();
+      stageItems.set(document.id, {
+        id: document.id,
+        name: data.name,
+        src: data.src,
+        kind: data.kind || null,
+        text: data.text || null,
+        x: data.x,
+        y: data.y,
+        width: data.width,
+        shape: data.shape || null,
+        fill: data.fill || null,
+        rotation: data.rotation || 0,
+        authorId: data.authorId,
+        groupId: data.groupId,
+        panel: 'a',
+        createdAtMs: data.createdAt && typeof data.createdAt.toMillis === 'function' ? data.createdAt.toMillis() : 0
+      });
+    });
+    renderStage();
+    updateLiveStageStatus();
+  }, (error) => {
+    if (error.code === 'permission-denied' && guestLink) expireGuestSession(firebase.auth());
+    else {
+      setStatus('Could not read this group stage', 'error');
+      showToast(`Firestore error: ${error.message}`);
+    }
+    console.error('Firestore group stage subscription failed.', error);
+  });
+}
+
+function selectGroup(groupId) {
+  const group = groupId === templateGroup.id ? templateGroup : groups.find((item) => item.id === groupId);
+  if (!group) return;
+  activeGroupId = group.id;
+  $('#create-guest-link').hidden = !teacherUserActive || group.id === templateGroup.id;
+  $('#create-guest-link').textContent = 'New 1-hour link for all stages';
+  drawQrCode();
+  $('#active-group-title').textContent = `Stage ${group.number} | ${stageConfig[group.id]?.name || group.name}`;
+  $('#group-browser').hidden = true;
+  $('#group-workspace').hidden = false;
+  $('.picture-panel').hidden = false;
+  if (guestLink && !allStagesGuestLink) {
+    $('#group-back').hidden = true;
+  }
+  renderStage();
+  if (stageCollection) subscribeToActiveGroup();
+  else restorePreviewGroup();
+  const url = new URL(window.location.href);
+  if (!guestLink || allStagesGuestLink) {
+    url.searchParams.set('group', activeGroupId);
+    history.replaceState({}, '', url);
+  }
+}
+
+function initializeStageSession(user, firestore, auth) {
+  if (!user || guestExpired) return;
+  const isGuestLink = new URLSearchParams(window.location.search).has('guest');
+  $('#create-guest-link').hidden = user.uid !== 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2';
+  if (isGuestLink) {
+    const expiresAt = Number(new URLSearchParams(window.location.search).get('expires') || 0);
+    if (expiresAt <= Date.now()) return expireGuestSession(auth);
+    guestExpiryTimer = window.setTimeout(() => expireGuestSession(auth), expiresAt - Date.now());
+  }
+  if (guestJoinTimeout) window.clearTimeout(guestJoinTimeout);
+  $('#app-access-screen').hidden = true;
+  authorId = user.uid;
+  subscribeToStageConfig(firestore, user);
+  $('#teacher-sign-out').hidden = user.uid !== 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2';
+  localStorage.setItem('picture-stage-author-id', authorId);
+  stageCollection = firestore.collection('stages').doc(stageId).collection('items');
+  if (activeGroupId) selectGroup(activeGroupId);
+  if (unsubscribeLock) unsubscribeLock();
+  unsubscribeLock = firestore.collection('settings').doc(stageLockId).onSnapshot((document) => {
+    stageLocked = document.exists && document.data().locked === true;
+    updateLiveStageStatus();
+    renderStage();
+    renderCardTray();
+  }, (error) => {
+    console.error('Stage lock subscription failed.', error);
+    showToast(`Could not read the stage lock: ${error.message}`);
+  });
+  if (!activeGroupId) {
+    setStatus('Choose a group stage', 'preview');
+    return;
+  }
+}
+
+function expireGuestSession(auth) {
+  if (guestExpired) return;
+  guestExpired = true;
+  if (guestExpiryTimer) window.clearTimeout(guestExpiryTimer);
+  stageItems.clear();
+  renderStage();
+  $('#access-blocked').hidden = false;
+  $('#create-guest-link').hidden = true;
+  setStatus('Stage access ended', 'error');
+  auth.signOut();
+}
+
+async function endClassAndSignOut() {
+  if (!window.confirm('Close all 35 stages and end the teacher session? Existing guest links will stop working.')) return;
+  try {
+    const settingsRef = firestore.collection('settings').doc('stage-groups');
+    await firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(settingsRef);
+      const currentGroups = snapshot.exists ? (snapshot.data().groups || {}) : {};
+      const closedGroups = {};
+      Object.entries(currentGroups).forEach(([groupId, group]) => {
+        closedGroups[groupId] = {
+          ...group,
+          active: false,
+          generation: (Number(group.generation) || 0) + (group.active === true ? 1 : 0)
+        };
+      });
+      transaction.set(settingsRef, { groups: closedGroups }, { merge: true });
+    });
+    if (teacherEditAuth) await teacherEditAuth.signOut();
+    await firebase.auth().signOut();
+    window.location.replace('/');
+  } catch (error) {
+    showToast(error.message || 'Could not end the teacher session.');
+  }
 }
 
 function startFirebase() {
@@ -614,64 +1067,58 @@ function startFirebase() {
     const auth = app.auth();
     firestore = app.firestore();
     auth.onAuthStateChanged((user) => {
-      if (!user) {
-        auth.signInAnonymously().catch((error) => {
-          setStatus('Could not connect to Firebase', 'error');
-          showToast(`Firebase sign-in failed: ${error.message}`);
-          console.error('Anonymous Firebase sign-in failed.', error);
-        });
-        return;
+      if (authFlowStarted) return;
+      authFlowStarted = true;
+      const guestToken = new URLSearchParams(window.location.search).get('guest');
+      if (guestToken) {
+        $('#app-access-screen h2').textContent = 'Joining as a guest...';
+        $('#app-access-screen p').textContent = 'Connecting you to the shared stages. Please wait.';
+        guestJoinTimeout = window.setTimeout(() => {
+          if ($('#app-access-screen').hidden) return;
+          $('#app-access-screen h2').textContent = 'Guest sign-in is taking too long';
+          $('#app-access-screen p').textContent = 'Check your internet connection, then reload this guest link.';
+        }, 20000);
       }
-      authorId = user.uid;
-      try {
-        localStorage.setItem('picture-stage-author-id', authorId);
-      } catch (error) {
-        setStatus('Browser storage is unavailable', 'error');
-        showToast('Enable local storage so this device can manage its own pictures.');
-        console.error('Could not save the anonymous author ID.', error);
-        return;
-      }
-      stageCollection = firestore.collection('stages').doc(stageId).collection('items');
-      if (unsubscribeLock) unsubscribeLock();
-      unsubscribeLock = firestore.collection('settings').doc(stageLockId).onSnapshot((document) => {
-        stageLocked = document.exists && document.data().locked === true;
-        updateLiveStageStatus();
-        renderStage();
-        renderCardTray();
-      }, (error) => {
-        console.error('Stage lock subscription failed.', error);
-        showToast(`Could not read the stage lock: ${error.message}`);
-      });
-      if (unsubscribeStage) unsubscribeStage();
-      unsubscribeStage = stageCollection.onSnapshot((snapshot) => {
-        stageItems.clear();
-        snapshot.forEach((document) => {
-          const data = document.data();
-          stageItems.set(document.id, {
-            id: document.id,
-            name: data.name,
-            src: data.src,
-            x: data.x,
-            y: data.y,
-            width: data.width,
-            shape: data.shape || null,
-            fill: data.fill || null,
-            rotation: data.rotation || 0,
-            authorId: data.authorId,
-            createdAtMs: data.createdAt && typeof data.createdAt.toMillis === 'function' ? data.createdAt.toMillis() : 0
+      const establishSession = async () => {
+        if (guestToken) {
+          const expiresAt = Number(new URLSearchParams(window.location.search).get('expires') || 0);
+          if (!/^[a-f0-9]{64}$/.test(guestToken) || expiresAt <= Date.now()) {
+            throw new Error('This guest link is invalid or expired.');
+          }
+          if (auth.currentUser) await auth.signOut();
+          await auth.setPersistence(firebase.auth.Auth.Persistence.NONE);
+          await auth.signInAnonymously();
+          await firestore.collection('guestSessions').doc(auth.currentUser.uid).set({
+            linkId: guestToken,
+            expiresAt: firebase.firestore.Timestamp.fromMillis(expiresAt)
           });
-        });
-        renderStage();
-        updateLiveStageStatus();
-      }, (error) => {
-        setStatus('Could not read the shared stage', 'error');
-        showToast(`Firestore error: ${error.message}`);
-        console.error('Firestore stage subscription failed.', error);
+          return;
+        }
+        if (user && user.uid === 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2') return;
+        if (user) await auth.signOut();
+        const password = await requestTeacherPassword('Host sign in', 'Continue');
+        if (!password) throw new Error('Host sign in was cancelled.');
+        await auth.signInWithEmailAndPassword(teacherLoginEmail, password);
+      };
+      establishSession().catch((error) => {
+        if (guestToken) {
+          guestExpired = true;
+          $('#app-access-screen').hidden = true;
+          $('#access-blocked h2').textContent = 'Could not join as a guest';
+          $('#access-blocked p').textContent = error.code === 'auth/unauthorized-domain'
+            ? 'This site address is not authorized for guest sign-in. Ask the teacher to check Firebase Authentication settings.'
+            : error.message || 'The guest link may be expired. Ask the teacher for a new all-stages link.';
+          $('#access-blocked').hidden = false;
+          $('#create-guest-link').hidden = true;
+          setStatus('Could not join as a guest', 'error');
+          return;
+        }
+        authFlowStarted = false;
+        setStatus('Could not sign in to the host stage', 'error');
+        showToast(`Host sign-in failed: ${error.message}`);
+      }).then(() => {
+        if (auth.currentUser) initializeStageSession(auth.currentUser, firestore, auth);
       });
-    }, (error) => {
-      setStatus('Could not connect to Firebase', 'error');
-      showToast(`Firebase authentication error: ${error.message}`);
-      console.error('Firebase authentication state failed.', error);
     });
   } catch (error) {
     setStatus('Firebase setup is incomplete', 'error');
@@ -683,7 +1130,9 @@ function startFirebase() {
 renderTabs();
 renderCardTray();
 renderShapePalette();
+renderGroupGrid();
 drawQrCode();
+$('#create-guest-link').textContent = 'New 1-hour link for all stages';
 if (window.STAGE_TITLE) {
   document.title = window.STAGE_TITLE;
   $('.brand-title').textContent = window.STAGE_TITLE;
@@ -691,4 +1140,71 @@ if (window.STAGE_TITLE) {
 teacherModeButton.addEventListener('click', toggleTeacherMode);
 teacherLockButton.addEventListener('click', toggleStageLock);
 teacherClearButton.addEventListener('click', clearStage);
+$('#create-guest-link').addEventListener('click', createGuestLink);
+$('#copy-guest-link').addEventListener('click', async () => {
+  const input = $('#guest-link-url');
+  if (!input.value) return showToast('Create a guest link first.');
+  try {
+    await navigator.clipboard.writeText(input.value);
+    showToast('Guest link copied.');
+  } catch {
+    input.focus();
+    input.select();
+    document.execCommand('copy');
+    showToast('Guest link copied.');
+  }
+});
+$('#teacher-sign-out').addEventListener('click', endClassAndSignOut);
+$('#open-all-stages').addEventListener('click', async () => {
+  const user = firebase.auth().currentUser;
+  if (!user || user.uid !== 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2') {
+    showToast('Sign in as the teacher to manage stages.');
+    return;
+  }
+  try {
+    const settingsRef = firestore.collection('settings').doc('stage-groups');
+    const openedGroups = await firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(settingsRef);
+      const currentGroups = snapshot.exists ? (snapshot.data().groups || {}) : {};
+      const nextGroups = { ...currentGroups };
+      groups.forEach((group) => {
+        const saved = currentGroups[group.id] || {};
+        nextGroups[group.id] = {
+          ...saved,
+          name: saved.name || group.name,
+          active: true,
+          generation: (Number(saved.generation) || 0) + (saved.active === false ? 1 : 0)
+        };
+      });
+      transaction.set(settingsRef, { groups: nextGroups });
+      return nextGroups;
+    });
+    stageConfig = openedGroups;
+    renderStageAdmin();
+    renderGroupGrid();
+    showToast('All 35 stages are open. Select a stage, then create its guest link.');
+  } catch (error) {
+    showToast(`Could not open all stages: ${error.message}`);
+  }
+});
+$('#manage-stages').addEventListener('click', () => {
+  $('#stage-admin').hidden = !$('#stage-admin').hidden;
+  $('#manage-stages').textContent = $('#stage-admin').hidden ? 'Manage stages' : 'Close stage manager';
+});
+$('#group-back').addEventListener('click', () => {
+  if (guestLink && !allStagesGuestLink) return;
+  if (unsubscribeStage) unsubscribeStage();
+  stageItems.clear();
+  $('#group-workspace').hidden = true;
+  $('#group-browser').hidden = false;
+  $('.picture-panel').hidden = true;
+  activeGroupId = '';
+  $('#create-guest-link').textContent = 'New 1-hour link for all stages';
+  if (teacherUserActive) $('#create-guest-link').hidden = false;
+  const url = new URL(window.location.href);
+  url.searchParams.delete('group');
+  history.replaceState({}, '', url);
+});
 startFirebase();
+
+
