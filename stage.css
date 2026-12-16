@@ -187,6 +187,9 @@ button:focus-visible { outline: 3px solid #182a20; outline-offset: 3px; }
 .access-screen > div, .access-blocked > div { max-width: 440px; padding: 28px; border: 1px solid #dce7dc; border-radius: 18px; background: #fff; box-shadow: 0 14px 42px #17281e18; }
 .access-screen h2, .access-blocked h2 { margin-top: 0; color: #244b34; }
 .access-screen p, .access-blocked p { color: #66766a; line-height: 1.5; }
+.access-sign-in { margin-top: 12px; padding: 11px 18px; border: 0; border-radius: 10px; background: #3e8757; color: #fff; font-weight: 800; cursor: pointer; }
+.access-sign-in:hover { background: #326f47; }
+.access-sign-in[hidden] { display: none; }
 
 @media (min-width: 1100px) {
   .stage-area { min-height: 0; }

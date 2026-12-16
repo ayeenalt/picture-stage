@@ -53,6 +53,7 @@ let teacherEditCollection;
 let selectedShapeId = null;
 let selectedFill = (window.SHAPE_COLORS && window.SHAPE_COLORS[0].value) || '#3786e8';
 let authFlowStarted = false;
+let hostSignInFlow = null;
 let guestExpired = false;
 let guestExpiryTimer;
 let guestJoinTimeout;
@@ -72,7 +73,8 @@ if (guestLink) {
   $('#app-access-screen p').textContent = 'Connecting you to the shared stages. Please wait.';
 } else {
   $('#app-access-screen h2').textContent = 'Teacher sign-in required';
-  $('#app-access-screen p').textContent = 'Guests must use the all-stages link created by the host.';
+  $('#app-access-screen p').textContent = 'Teacher: sign in to open the stages. Guests: use the link created by the teacher.';
+  $('#host-sign-in-start').hidden = false;
 }
 
 function getOrCreateLocalId() {
@@ -1102,12 +1104,14 @@ async function endClassAndSignOut() {
 function startFirebase() {
   if (!firebaseConfigured) {
     setStatus('Preview only · Firebase setup needed', 'preview');
+    $('#host-sign-in-start').hidden = true;
     return;
   }
   if (!window.firebase || !firebase.apps || !window.FIREBASE_CONFIG) {
     setStatus('Firebase SDK did not load', 'error');
     $('#app-access-screen h2').textContent = 'Firebase could not load';
     $('#app-access-screen p').textContent = 'Check your internet connection, then reload this page to sign in.';
+    $('#host-sign-in-start').hidden = true;
     return;
   }
   try {
@@ -1168,6 +1172,7 @@ function startFirebase() {
         if (auth.currentUser) initializeStageSession(auth.currentUser, firestore, auth);
       });
     };
+    hostSignInFlow = () => handleAuthState(auth.currentUser);
     let authStateFallbackTimer = window.setTimeout(() => {
       handleAuthState(auth.currentUser);
     }, 3000);
@@ -1180,6 +1185,7 @@ function startFirebase() {
     setStatus('Firebase setup is incomplete', 'error');
     $('#app-access-screen h2').textContent = 'Firebase setup is incomplete';
     $('#app-access-screen p').textContent = error.message || 'Reload this page and try again.';
+    $('#host-sign-in-start').hidden = true;
     console.error('Firebase initialization failed.', error);
   }
 }
@@ -1212,6 +1218,14 @@ $('#copy-guest-link').addEventListener('click', async () => {
   }
 });
 $('#teacher-sign-out').addEventListener('click', endClassAndSignOut);
+$('#host-sign-in-start').addEventListener('click', () => {
+  if (hostSignInFlow) {
+    hostSignInFlow();
+  } else {
+    $('#app-access-screen h2').textContent = 'Firebase is still connecting';
+    $('#app-access-screen p').textContent = 'Wait a moment and try again. If it continues, reload this page.';
+  }
+});
 $('#open-all-stages').addEventListener('click', async () => {
   const user = firebase.auth().currentUser;
   if (!user || user.uid !== 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2') {

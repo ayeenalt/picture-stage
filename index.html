@@ -14,7 +14,7 @@
     <script defer src="catalog.js"></script>
     <script defer src="group-data.js"></script>
     <script defer src="firebase-config.js"></script>
-    <script defer src="stage-app.js?v=20261216-auth-startup-fallback1"></script>
+    <script defer src="stage-app.js?v=20261216-auth-button2"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -73,7 +73,7 @@
         <nav class="category-tabs" id="category-tabs" aria-label="Picture categories"></nav>
       </section>
     </div>
-    <section class="access-screen" id="app-access-screen" role="status" aria-live="polite"><div><h2>Checking access...</h2><p>Teacher: sign in. Guests: scan the QR after the host creates an all-stages guest link.</p></div></section>
+    <section class="access-screen" id="app-access-screen" role="status" aria-live="polite"><div><h2>Checking access...</h2><p>Teacher: sign in. Guests: scan the QR after the host creates an all-stages guest link.</p><button class="access-sign-in" id="host-sign-in-start" type="button" hidden>Teacher sign in</button></div></section>
     <section class="access-blocked" id="access-blocked" role="alert" hidden>
       <div><h2>Stage access ended</h2><p>This stage is closed or its guest link has expired. Ask the teacher for a new link.</p></div>
     </section>
