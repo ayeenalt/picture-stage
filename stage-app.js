@@ -40,6 +40,7 @@ const previewAuthorId = getOrCreateLocalId();
 let activeCategory = categories[0].id;
 let authorId = previewAuthorId;
 let firestore;
+let firebaseAuth;
 let stageCollection;
 let unsubscribeStage;
 let unsubscribeLock;
@@ -53,7 +54,6 @@ let teacherEditCollection;
 let selectedShapeId = null;
 let selectedFill = (window.SHAPE_COLORS && window.SHAPE_COLORS[0].value) || '#3786e8';
 let authFlowStarted = false;
-let hostSignInFlow = null;
 let guestExpired = false;
 let guestExpiryTimer;
 let guestJoinTimeout;
@@ -75,6 +75,7 @@ if (guestLink) {
   $('#app-access-screen h2').textContent = 'Teacher sign-in required';
   $('#app-access-screen p').textContent = 'Teacher: sign in to open the stages. Guests: use the link created by the teacher.';
   $('#host-sign-in-start').hidden = false;
+  $('#host-email').value = teacherLoginEmail;
 }
 
 function getOrCreateLocalId() {
@@ -1117,12 +1118,13 @@ function startFirebase() {
   try {
     const app = firebase.initializeApp(firebaseConfig);
     const auth = app.auth();
+    firebaseAuth = auth;
     firestore = app.firestore();
     const handleAuthState = (user) => {
-      if (authFlowStarted) return;
-      authFlowStarted = true;
       const guestToken = new URLSearchParams(window.location.search).get('guest');
       if (guestToken) {
+        if (authFlowStarted) return;
+        authFlowStarted = true;
         $('#app-access-screen h2').textContent = 'Joining as a guest...';
         $('#app-access-screen p').textContent = 'Connecting you to the shared stages. Please wait.';
         guestJoinTimeout = window.setTimeout(() => {
@@ -1130,9 +1132,8 @@ function startFirebase() {
           $('#app-access-screen h2').textContent = 'Guest sign-in is taking too long';
           $('#app-access-screen p').textContent = 'Check your internet connection, then reload this guest link.';
         }, 20000);
-      }
-      const establishSession = async () => {
-        if (guestToken) {
+
+        const establishGuestSession = async () => {
           const expiresAt = Number(new URLSearchParams(window.location.search).get('expires') || 0);
           if (!/^[a-f0-9]{64}$/.test(guestToken) || expiresAt <= Date.now()) {
             throw new Error('This guest link is invalid or expired.');
@@ -1144,16 +1145,8 @@ function startFirebase() {
             linkId: guestToken,
             expiresAt: firebase.firestore.Timestamp.fromMillis(expiresAt)
           });
-          return;
-        }
-        if (user && user.uid === 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2') return;
-        if (user) await auth.signOut();
-        const password = await requestTeacherPassword('Host sign in', 'Continue');
-        if (!password) throw new Error('Host sign in was cancelled.');
-        await auth.signInWithEmailAndPassword(teacherLoginEmail, password);
-      };
-      establishSession().catch((error) => {
-        if (guestToken) {
+        };
+        establishGuestSession().catch((error) => {
           guestExpired = true;
           $('#app-access-screen').hidden = true;
           $('#access-blocked h2').textContent = 'Could not join as a guest';
@@ -1163,16 +1156,29 @@ function startFirebase() {
           $('#access-blocked').hidden = false;
           $('#create-guest-link').hidden = true;
           setStatus('Could not join as a guest', 'error');
-          return;
-        }
-        authFlowStarted = false;
-        setStatus('Could not sign in to the host stage', 'error');
-        showToast(`Host sign-in failed: ${error.message}`);
-      }).then(() => {
-        if (auth.currentUser) initializeStageSession(auth.currentUser, firestore, auth);
-      });
+        }).then(() => {
+          if (auth.currentUser) initializeStageSession(auth.currentUser, firestore, auth);
+        });
+        return;
+      }
+
+      if (user && user.uid === 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2') {
+        if (authFlowStarted) return;
+        authFlowStarted = true;
+        $('#app-access-screen').hidden = true;
+        initializeStageSession(user, firestore, auth);
+        return;
+      }
+
+      authFlowStarted = false;
+      if (user) {
+        auth.signOut().catch((error) => console.error('Could not sign out the non-teacher account.', error));
+      }
+      $('#app-access-screen').hidden = false;
+      $('#app-access-screen h2').textContent = 'Teacher sign-in required';
+      $('#app-access-screen p').textContent = 'Teacher: sign in to open the stages. Guests: use the link created by the teacher.';
+      if ($('#host-login-form').hidden) $('#host-sign-in-start').hidden = false;
     };
-    hostSignInFlow = () => handleAuthState(auth.currentUser);
     let authStateFallbackTimer = window.setTimeout(() => {
       handleAuthState(auth.currentUser);
     }, 3000);
@@ -1219,11 +1225,45 @@ $('#copy-guest-link').addEventListener('click', async () => {
 });
 $('#teacher-sign-out').addEventListener('click', endClassAndSignOut);
 $('#host-sign-in-start').addEventListener('click', () => {
-  if (hostSignInFlow) {
-    hostSignInFlow();
-  } else {
-    $('#app-access-screen h2').textContent = 'Firebase is still connecting';
-    $('#app-access-screen p').textContent = 'Wait a moment and try again. If it continues, reload this page.';
+  $('#host-sign-in-start').hidden = true;
+  $('#host-login-form').hidden = false;
+  $('#host-email').focus();
+});
+$('#host-login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const emailInput = $('#host-email');
+  const passwordInput = $('#host-password');
+  const submitButton = $('#host-login-submit');
+  const errorMessage = $('#host-login-error');
+  if (!firebaseAuth) {
+    errorMessage.textContent = 'Firebase is still connecting. Please wait a moment and try again.';
+    errorMessage.hidden = false;
+    return;
+  }
+  submitButton.disabled = true;
+  errorMessage.hidden = true;
+  try {
+    const email = emailInput.value.trim();
+    const credential = await firebaseAuth.signInWithEmailAndPassword(email, passwordInput.value);
+    if (credential.user.uid !== 'aJsMBdPE5oNrk7m3EwM9FwiIzhR2') {
+      await firebaseAuth.signOut();
+      throw new Error('This account does not have teacher access.');
+    }
+    teacherLoginEmail = email;
+    sessionStorage.setItem('picture-stage-teacher-email', teacherLoginEmail);
+    passwordInput.value = '';
+    $('#app-access-screen').hidden = true;
+    if (!authFlowStarted) {
+      authFlowStarted = true;
+      initializeStageSession(credential.user, firestore, firebaseAuth);
+    }
+  } catch (error) {
+    passwordInput.value = '';
+    errorMessage.textContent = error.message || 'Sign-in failed. Check the email and password, then try again.';
+    errorMessage.hidden = false;
+    console.error('Teacher sign-in failed.', error);
+  } finally {
+    submitButton.disabled = false;
   }
 });
 $('#open-all-stages').addEventListener('click', async () => {

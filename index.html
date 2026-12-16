@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#f3f8f2" />
     <meta name="description" content="A shared picture stage for students to build stories together." />
     <title>Our Picture Stage</title>
-    <link rel="stylesheet" href="stage.css?v=20261216-access-button1" />
+    <link rel="stylesheet" href="stage.css?v=20261216-inline-login1" />
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -14,7 +14,7 @@
     <script defer src="catalog.js"></script>
     <script defer src="group-data.js"></script>
     <script defer src="firebase-config.js"></script>
-    <script defer src="stage-app.js?v=20261216-auth-button2"></script>
+    <script defer src="stage-app.js?v=20261216-inline-login1"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -73,7 +73,7 @@
         <nav class="category-tabs" id="category-tabs" aria-label="Picture categories"></nav>
       </section>
     </div>
-    <section class="access-screen" id="app-access-screen" role="status" aria-live="polite"><div><h2>Checking access...</h2><p>Teacher: sign in. Guests: scan the QR after the host creates an all-stages guest link.</p><button class="access-sign-in" id="host-sign-in-start" type="button" hidden>Teacher sign in</button></div></section>
+    <section class="access-screen" id="app-access-screen" role="status" aria-live="polite"><div><h2>Checking access...</h2><p>Teacher: sign in to open the stages. Guests: use the link created by the teacher.</p><button class="access-sign-in" id="host-sign-in-start" type="button" hidden>Teacher sign in</button><form class="host-login-form" id="host-login-form" hidden><label for="host-email">Teacher email</label><input id="host-email" name="email" type="email" autocomplete="username" required /><label for="host-password">Password</label><input id="host-password" name="password" type="password" autocomplete="current-password" required /><p class="host-login-error" id="host-login-error" role="alert" hidden></p><button class="access-sign-in" id="host-login-submit" type="submit">Sign in</button></form></div></section>
     <section class="access-blocked" id="access-blocked" role="alert" hidden>
       <div><h2>Stage access ended</h2><p>This stage is closed or its guest link has expired. Ask the teacher for a new link.</p></div>
     </section>
