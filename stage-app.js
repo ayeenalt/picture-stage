@@ -12,12 +12,12 @@ const firebaseConfig = window.FIREBASE_CONFIG || {};
 let teacherLoginEmail = firebaseConfig.teacherEmail || sessionStorage.getItem('picture-stage-teacher-email') || '';
 
 const defaultCategories = [
-  { id: 'Places & Things', label: 'Places & Things', icon: '?', color: '#3786e8' },
-  { id: 'People', label: 'People', icon: '?', color: '#f39a3c' },
-  { id: 'Describing Words', label: 'Describing Words', icon: '?', color: '#e9b72e' },
-  { id: 'Food and Drinks', label: 'Food and Drinks', icon: '?', color: '#e85d5d' },
-  { id: 'Taste & Impressions', label: 'Taste & Impressions', icon: '?', color: '#47a879' },
-  { id: 'Sentence starters', label: 'Sentence starters', icon: 'T', color: '#8a69c7' }
+  { id: 'Places & Things', label: 'Places & Things', icon: '⌖', color: '#3786e8' },
+  { id: 'People', label: 'People', icon: '♙', color: '#f39a3c' },
+  { id: 'Describing Words', label: 'Describing Words', icon: '✦', color: '#e9b72e' },
+  { id: 'Food and Drinks', label: 'Food and Drinks', icon: '◒', color: '#e85d5d' },
+  { id: 'Taste & Impressions', label: 'Taste & Impressions', icon: '☺', color: '#47a879' },
+  { id: 'Sentence starters', label: 'Sentence starters', icon: 'Aa', color: '#8a69c7' }
 ];
 const sentenceStarters = [
   'I live in _____.', 'We have _____.', "It's _____.", 'I like ____.',
@@ -32,6 +32,7 @@ const stageLockId = stageId === 'main' ? 'stage' : stageId;
 const groups = window.STAGE_GROUPS || [];
 const templateGroup = { id: 'template-stage', number: 'T', name: 'Teacher Template' };
 let teacherUserActive = false;
+let stageItemCounts = {};
 const stageItems = new Map();
 const firebaseConfigured = ['apiKey', 'authDomain', 'projectId', 'appId']
   .every((key) => typeof firebaseConfig[key] === 'string' && firebaseConfig[key].trim());
@@ -60,6 +61,7 @@ let currentGuestLinkExpiresAt = 0;
 let guestLinkExpiryTimer;
 let stageConfig = {};
 let unsubscribeStageConfig;
+let unsubscribeStageOverview;
 const pageParams = new URLSearchParams(window.location.search);
 const guestLink = pageParams.has('guest');
 const allStagesGuestLink = guestLink && pageParams.get('scope') === 'all';
@@ -574,7 +576,9 @@ function updateLiveStageStatus() {
   teacherLockButton.title = stageLocked
     ? 'Students can view the stage but cannot change it'
     : 'Stop students from changing the stage';
-  setStatus(stageLocked ? 'Stage locked · view only' : 'Live stage · everyone is connected', stageLocked ? 'locked' : 'online');
+  const count = stageItems.size;
+  const pictures = `${count} picture${count === 1 ? '' : 's'}`;
+  setStatus(stageLocked ? `Stage locked · ${pictures}` : `Live stage · ${pictures}`, stageLocked ? 'locked' : 'online');
 }
 
 function requestTeacherPassword(title, confirmLabel) {
@@ -673,7 +677,7 @@ async function createGuestLink() {
     return;
   }
   if (activeGroupId === templateGroup.id) {
-    showToast('The teacher template is private. Open the stage list to make a guest link for Stages 1?35.');
+    showToast('The teacher template is private. Open the stage list to make a guest link for Stages 1 to 35.');
     return;
   }
   const isAllStages = true;
@@ -700,7 +704,7 @@ async function createGuestLink() {
         });
       } else {
         const group = groups.find((item) => item.id === activeGroupId);
-        if (!group) throw new Error('Choose one of Stages 1?35, or return to the stage list for an all-stage link.');
+        if (!group) throw new Error('Choose one of Stages 1 to 35, or return to the stage list for an all-stage link.');
         const saved = currentGroups[activeGroupId] || stageConfig[activeGroupId] || {};
         nextGroups[activeGroupId] = {
           ...saved,
@@ -784,6 +788,15 @@ function renderGroupGrid() {
     availability.textContent = stageIsOpen ? 'Open' : 'Closed';
     availability.dataset.active = String(stageIsOpen);
     button.append(number, name, availability);
+    if (teacherUserActive) {
+      const count = document.createElement('span');
+      count.className = 'stage-count';
+      const pictureCount = stageItemCounts[group.id] || 0;
+      count.textContent = stageItemCounts[group.id] === undefined
+        ? 'Picture count loading...'
+        : `${pictureCount} picture${pictureCount === 1 ? '' : 's'}`;
+      button.append(count);
+    }
     button.addEventListener('click', () => selectGroup(group.id));
     grid.append(button);
   });
@@ -908,6 +921,23 @@ function savePreviewGroup() {
   }
 }
 
+function subscribeToStageOverview() {
+  if (!teacherUserActive || !stageCollection || activeGroupId) return;
+  if (unsubscribeStageOverview) unsubscribeStageOverview();
+  unsubscribeStageOverview = stageCollection.onSnapshot((snapshot) => {
+    const nextCounts = {};
+    snapshot.forEach((document) => {
+      const groupId = document.data().groupId;
+      if (groupId) nextCounts[groupId] = (nextCounts[groupId] || 0) + 1;
+    });
+    stageItemCounts = nextCounts;
+    renderGroupGrid();
+  }, (error) => {
+    console.error('Teacher stage overview could not load.', error);
+    showToast(`Could not load stage picture counts: ${error.message}`);
+  });
+}
+
 function restorePreviewGroup() {
   stageItems.clear();
   try {
@@ -924,10 +954,18 @@ function subscribeToActiveGroup() {
   if (unsubscribeStage) unsubscribeStage();
   stageItems.clear();
   renderStage();
-  unsubscribeStage = stageCollection.where('groupId', '==', activeGroupId).onSnapshot((snapshot) => {
+  const stageQuery = teacherUserActive
+    ? stageCollection
+    : stageCollection.where('groupId', '==', activeGroupId);
+  unsubscribeStage = stageQuery.onSnapshot((snapshot) => {
     stageItems.clear();
+    const nextCounts = {};
     snapshot.forEach((document) => {
       const data = document.data();
+      if (teacherUserActive && data.groupId) {
+        nextCounts[data.groupId] = (nextCounts[data.groupId] || 0) + 1;
+      }
+      if (data.groupId !== activeGroupId) return;
       stageItems.set(document.id, {
         id: document.id,
         name: data.name,
@@ -946,6 +984,10 @@ function subscribeToActiveGroup() {
         createdAtMs: data.createdAt && typeof data.createdAt.toMillis === 'function' ? data.createdAt.toMillis() : 0
       });
     });
+    if (teacherUserActive) {
+      stageItemCounts = nextCounts;
+      renderGroupGrid();
+    }
     renderStage();
     updateLiveStageStatus();
   }, (error) => {
@@ -962,6 +1004,10 @@ function selectGroup(groupId) {
   const group = groupId === templateGroup.id ? templateGroup : groups.find((item) => item.id === groupId);
   if (!group) return;
   activeGroupId = group.id;
+  if (unsubscribeStageOverview) {
+    unsubscribeStageOverview();
+    unsubscribeStageOverview = null;
+  }
   $('#create-guest-link').hidden = !teacherUserActive || group.id === templateGroup.id;
   $('#create-guest-link').textContent = 'New 1-hour link for all stages';
   drawQrCode();
@@ -999,6 +1045,7 @@ function initializeStageSession(user, firestore, auth) {
   localStorage.setItem('picture-stage-author-id', authorId);
   stageCollection = firestore.collection('stages').doc(stageId).collection('items');
   if (activeGroupId) selectGroup(activeGroupId);
+  else subscribeToStageOverview();
   if (unsubscribeLock) unsubscribeLock();
   unsubscribeLock = firestore.collection('settings').doc(stageLockId).onSnapshot((document) => {
     stageLocked = document.exists && document.data().locked === true;
@@ -1199,6 +1246,7 @@ $('#group-back').addEventListener('click', () => {
   $('#group-browser').hidden = false;
   $('.picture-panel').hidden = true;
   activeGroupId = '';
+  subscribeToStageOverview();
   $('#create-guest-link').textContent = 'New 1-hour link for all stages';
   if (teacherUserActive) $('#create-guest-link').hidden = false;
   const url = new URL(window.location.href);
