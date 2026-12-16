@@ -195,7 +195,11 @@ button:focus-visible { outline: 3px solid #182a20; outline-offset: 3px; }
 .host-login-form label { margin-top: 4px; color: #526457; font-size: 13px; font-weight: 700; }
 .host-login-form input { width: 100%; padding: 11px 12px; border: 1px solid #bdcdbf; border-radius: 9px; color: #23332c; font: inherit; }
 .host-login-form input:focus { outline: 3px solid #3786e866; border-color: #3786e8; }
+.host-login-form input.masked-email { -webkit-text-security: disc; }
+.host-login-form input.masked-email.email-visible { -webkit-text-security: none; }
 .host-login-form button { width: 100%; }
+.private-email-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.private-email-field .show-email { width: auto; padding: 8px 10px; border: 1px solid #cbdccc; border-radius: 9px; background: #f4f8f3; color: #47624d; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
 .host-login-error { margin: 4px 0; color: #b64c4c !important; font-size: 13px; }
 .host-login-error[hidden] { display: none; }
 

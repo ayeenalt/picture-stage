@@ -9,7 +9,8 @@ const teacherClearButton = $('#teacher-clear');
 const teacherModeButton = $('#teacher-mode');
 const shapeStudio = Boolean(window.SHAPE_STUDIO);
 const firebaseConfig = window.FIREBASE_CONFIG || {};
-let teacherLoginEmail = firebaseConfig.teacherEmail || sessionStorage.getItem('picture-stage-teacher-email') || '';
+let teacherLoginEmail = firebaseConfig.teacherEmail || '';
+sessionStorage.removeItem('picture-stage-teacher-email');
 
 const defaultCategories = [
   { id: 'Places & Things', label: 'Places & Things', icon: '⌖', color: '#3786e8' },
@@ -608,7 +609,6 @@ function requestTeacherPassword(title, confirmLabel) {
       const emailInput = dialog.querySelector('[name="email"]');
       if (emailInput) {
         teacherLoginEmail = emailInput.value.trim();
-        sessionStorage.setItem('picture-stage-teacher-email', teacherLoginEmail);
       }
       dialog.close('confirm');
     });
@@ -1229,6 +1229,13 @@ $('#host-sign-in-start').addEventListener('click', () => {
   $('#host-login-form').hidden = false;
   $('#host-email').focus();
 });
+$('#toggle-teacher-email').addEventListener('click', () => {
+  const emailInput = $('#host-email');
+  const showEmail = !emailInput.classList.contains('email-visible');
+  emailInput.classList.toggle('email-visible', showEmail);
+  $('#toggle-teacher-email').textContent = showEmail ? 'Hide email' : 'Show email';
+  $('#toggle-teacher-email').setAttribute('aria-pressed', String(showEmail));
+});
 $('#host-login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const emailInput = $('#host-email');
@@ -1250,8 +1257,8 @@ $('#host-login-form').addEventListener('submit', async (event) => {
       throw new Error('This account does not have teacher access.');
     }
     teacherLoginEmail = email;
-    sessionStorage.setItem('picture-stage-teacher-email', teacherLoginEmail);
     passwordInput.value = '';
+    emailInput.value = '';
     $('#app-access-screen').hidden = true;
     if (!authFlowStarted) {
       authFlowStarted = true;
@@ -1259,7 +1266,9 @@ $('#host-login-form').addEventListener('submit', async (event) => {
     }
   } catch (error) {
     passwordInput.value = '';
-    errorMessage.textContent = error.message || 'Sign-in failed. Check the email and password, then try again.';
+    errorMessage.textContent = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-email'].includes(error.code)
+      ? 'That email and password did not match the teacher account. Check them and try again.'
+      : error.message || 'Sign-in failed. Check the email and password, then try again.';
     errorMessage.hidden = false;
     console.error('Teacher sign-in failed.', error);
   } finally {
